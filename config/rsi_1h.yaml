@@ -1,0 +1,37 @@
+# Overlay für den vierten Paper-Bot Swing-2 (seit 29.11.2026): RSI 14 auf 1h-Kerzen,
+# gegen den Swing — long, sobald der RSI unter 30 fällt, short, sobald er über 70
+# steigt, dazwischen Richtung halten. Soll die kleinen Swings mitnehmen, die
+# Swing-1 (EMA 20/50 auf 4h) aussitzt. Wird über settings.yaml gelegt
+# (BOT_CONFIG_OVERLAY=config/rsi_1h.yaml); hier stehen nur die Abweichungen.
+#
+# ACHTUNG: Bitpanda Fusion ist Spot-only und kann nicht shorten. Dieser Bot TUT
+# NUR SO (Paper). Leihkosten für Shorts sind nicht eingerechnet.
+#
+# Backtest (29.11.2026, acht vorab festgelegte schnellere Regeln, alle berichtet):
+# docs/BACKTEST_BEFUNDE.md, „Swing-2". 1h RSI 30/70: ~25 Trades/Monat, letzte
+# 90 Tage +20,5 %, letzte 365 Tage −6,7 % (Halten −36 %). Beste von acht —
+# im Nachhinein ausgewählt, darum hier unter echten Kursen prüfen.
+
+general:
+  start_capital: 1000
+
+exchange_rules:
+  spot_only: false          # nur Paper: Shorts zulassen (Hebel bleibt 1, risk.max_leverage)
+
+strategies:
+  confluence:
+    enabled: false
+  daily_trend:
+    enabled: true
+    rule: rsi
+    timeframe: 1h
+    rsi_period: 14
+    rsi_low: 30
+    rsi_high: 70
+    check_interval_s: 300     # Abgleich alle 5 Minuten, neue Kerze jede Stunde
+
+risk:
+  max_concurrent_positions: 4   # eine je Coin (BTC, ETH, SOL, XRP), je 20 %
+
+dashboard:
+  bot_name: Swing-2

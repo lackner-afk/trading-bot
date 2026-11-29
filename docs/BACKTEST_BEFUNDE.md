@@ -556,3 +556,34 @@ Momentum −74,3 % (397 Trades, Sharpe −4,55), Mean Reversion −77,2 %, Break
 „+4,2 %, Sharpe 1,14" lassen sich nicht nachstellen. Der Backtest rechnet eine
 andere Regel als der Live-Pfad (Zustand statt Kreuzung, 1h statt 5m, Hebel 10
 und Shorts statt Spot) — seine Zahlen sagen nichts über den Bot.
+
+## Swing-2: kleine Swings mitnehmen (29.11.2026)
+
+Anlass: Swing-1 hielt seit dem 24.11. vier Shorts (zusammen ≈ −5 € offen), während
+alle vier Coins drei klare Swings von 3–9 % liefen (runter bis 25.11., hoch bis 27.11.,
+runter bis 29.11.). **Im Nachhinein perfekt getroffen** wären das je Coin +15 bis
++24 % gewesen, bei 20 % je Coin ≈ +40 € — nur mit Wissen über die Zukunft.
+
+Werkzeug `tools/backtest_swing.py`, acht schnellere Regeln vorab festgelegt, alle
+berichtet; BTC/ETH/SOL/XRP (Binance USDT), 20 % je Coin, 0,25 % je Seite, Hebel 1:
+
+| Regel | seit 24.11. | 90 T | 365 T | Trades/Monat |
+|---|---|---|---|---|
+| 4h EMA 20/50 (Swing-1) | −0,5 % | +3,8 % | −6,7 % | 14 |
+| 4h EMA 9/21 | −4,1 % | −25,9 % | −50,8 % | 37 |
+| 4h EMA 5/13 | −2,1 % | −20,7 % | −48,2 % | 56 |
+| 1h EMA 9/21 | −1,5 % | −36,8 % | −67,9 % | 130 |
+| 1h Zickzack, dreht nach 3 % | −1,3 % | −0,5 % | −47,0 % | 61 |
+| 1h Zickzack, dreht nach 5 % | −5,5 % | −16,9 % | −27,1 % | 28 |
+| 4h RSI 14, 30/70 gegen den Swing | −0,2 % | −18,5 % | −29,5 % | 6 |
+| **1h RSI 14, 30/70 gegen den Swing** | **+0,1 %** | **+20,5 %** | **−6,7 %** | 25 |
+
+Mit 0,1 % Gebühr: 1h RSI +27,4 % / +12,2 %, Swing-1 +5,8 % / +3,1 %.
+
+- **Trendfolger schneller machen hilft nicht:** jeder Wechsel kostet 0,5 %, ein spät
+  erkannter 3-%-Swing bleibt nach Gebühr fast bei null.
+- **Nur die Gegen-Swing-Regel (1h RSI) fällt positiv auf** — aber als beste von acht,
+  im Nachhinein ausgewählt. Darum kein Ersatz für Swing-1, sondern Vergleich live.
+
+**Entscheidung (Nici, 29.11.2026):** 1h RSI 30/70 läuft als **Swing-2**
+(`config/rsi_1h.yaml`, `rule: rsi`, `spot_only: false`) mit 1000 € neben Swing-1.

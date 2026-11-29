@@ -21,6 +21,13 @@ short. Nur für einen Paper-Bot mit `exchange_rules.spot_only: false`: Fusion
 kann nicht shorten, der Bot tut nur so. Begründung und Backtest:
 docs/BACKTEST_BEFUNDE.md, „Long/Short auf 4h-Kerzen".
 
+Vierte Regel (`rule: rsi`, Swing-2 seit 29.11.2026): RSI 14 auf 1h-Kerzen, gegen
+den Swing — long, sobald der RSI unter 30 fällt, short, sobald er über 70 steigt,
+dazwischen die Richtung halten (vor dem ersten Extrem: draußen). Soll kleine
+Swings mitnehmen statt Trends zu folgen. Ebenfalls nur Paper mit Shorts; Backtest
+(beste von acht vorab festgelegten Regeln — Vorsicht, Auswahl im Nachhinein):
+docs/BACKTEST_BEFUNDE.md, „Swing-2".
+
 Kurse: öffentliche Kraken-Kerzen in EUR (kein Key nötig). Fusion liefert
 die Ausführungspreise wie bei jeder anderen Strategie.
 """
@@ -89,6 +96,29 @@ def ema_direction(close: pd.Series, fast: int, slow: int) -> pd.Series:
     return pd.Series((a > b).map({True: 1, False: -1}), index=close.index)
 
 
+def rsi_wilder(close: pd.Series, n: int) -> pd.Series:
+    """RSI nach Wilder (geglättet mit 1/n). Nur Vergangenes, kein Blick in die Zukunft."""
+    d = close.diff()
+    up = d.clip(lower=0).ewm(alpha=1 / n).mean()
+    down = (-d.clip(upper=0)).ewm(alpha=1 / n).mean()
+    return 100 - 100 / (1 + up / down)
+
+
+def rsi_swing(close: pd.Series, n: int, low: float, high: float) -> pd.Series:
+    """
+    +1 long ab RSI < low, -1 short ab RSI > high, dazwischen Richtung halten,
+    0 vor dem ersten Extrem. Hängt vom Weg ab — über die ganze Historie fortgeschrieben.
+    """
+    out, state = [], 0
+    for x in rsi_wilder(close, n).to_numpy():
+        if x < low:
+            state = 1
+        elif x > high:
+            state = -1
+        out.append(state)
+    return pd.Series(out, index=close.index)
+
+
 @dataclass
 class TrendVote:
     symbol: str
@@ -104,6 +134,8 @@ class TrendVote:
     direction: Optional[int] = None
     ema_fast: Optional[float] = None
     ema_slow: Optional[float] = None
+    # Nur RSI: aktueller Wert
+    rsi: Optional[float] = None
 
     @property
     def target(self) -> int:
@@ -114,6 +146,9 @@ class TrendVote:
 
     def describe(self) -> str:
         """Einzeiler für Log und Dashboard."""
+        if self.rsi is not None:
+            verdict = {1: 'long', -1: 'short', 0: 'draußen'}[self.direction]
+            return f"Schluss {self.close:.4g} · RSI {self.rsi:.0f} → {verdict}"
         if self.direction is not None:
             verdict = 'long' if self.direction > 0 else 'short'
             f = (lambda x: f"{x:.2f}") if self.close >= 10 else (lambda x: f"{x:.4f}")
@@ -136,10 +171,14 @@ class DailyTrendStrategy:
         self.exit_days = int(self.config.get('exit_days', 10))
         self.ema_fast = int(self.config.get('ema_fast', 20))
         self.ema_slow = int(self.config.get('ema_slow', 50))
-        if self.rule not in ('vote', 'donchian', 'ema'):
+        self.rsi_period = int(self.config.get('rsi_period', 14))
+        self.rsi_low = float(self.config.get('rsi_low', 30))
+        self.rsi_high = float(self.config.get('rsi_high', 70))
+        if self.rule not in ('vote', 'donchian', 'ema', 'rsi'):
             raise ValueError(f"daily_trend.rule unbekannt: {self.rule}")
-        # Kerzenlänge: Tageskerzen für vote/donchian, 4h für ema (änderbar)
-        self.timeframe = self.config.get('timeframe', '4h' if self.rule == 'ema' else '1d')
+        # Kerzenlänge: Tageskerzen für vote/donchian, 4h für ema, 1h für rsi (änderbar)
+        default_tf = {'ema': '4h', 'rsi': '1h'}.get(self.rule, '1d')
+        self.timeframe = self.config.get('timeframe', default_tf)
         self.candle_length = pd.Timedelta(self.timeframe.replace('d', 'D').replace('m', 'min'))
         self.history = DAILY_HISTORY if self.timeframe == '1d' else KRAKEN_MAX_CANDLES
         self.last_votes: Dict[str, TrendVote] = {}
@@ -152,6 +191,9 @@ class DailyTrendStrategy:
 
     @property
     def label(self) -> str:
+        if self.rule == 'rsi':
+            return (f"RSI {self.rsi_period} auf {self.timeframe}-Kerzen, long unter "
+                    f"{self.rsi_low:g}, short über {self.rsi_high:g}")
         if self.rule == 'ema':
             return f"EMA {self.ema_fast}/{self.ema_slow} auf {self.timeframe}-Kerzen, long/short"
         if self.rule == 'donchian':
@@ -187,12 +229,28 @@ class DailyTrendStrategy:
             need = self.entry_days * 3
         elif self.rule == 'ema':
             need = self.ema_slow * 3   # EMA eingeschwungen
+        elif self.rule == 'rsi':
+            need = self.rsi_period * 10   # RSI eingeschwungen
         else:
             need = max(int(r[3:]) for r in RULES)
         if daily is None or len(daily) <= need:
             self.logger.warning(f"{symbol}: zu wenig Kerzen ({0 if daily is None else len(daily)})")
             return None
         close = daily['close']
+        if self.rule == 'rsi':
+            direction = int(rsi_swing(close, self.rsi_period, self.rsi_low, self.rsi_high).iloc[-1])
+            vote = TrendVote(
+                symbol=symbol,
+                votes=direction,
+                hold=direction > 0,
+                candle_date=close.index[-1].to_pydatetime(),
+                close=float(close.iloc[-1]),
+                rules={'rsi': direction > 0},
+                direction=direction,
+                rsi=float(rsi_wilder(close, self.rsi_period).iloc[-1]),
+            )
+            self.last_votes[symbol] = vote
+            return vote
         if self.rule == 'ema':
             fast = close.ewm(span=self.ema_fast).mean()
             slow = close.ewm(span=self.ema_slow).mean()

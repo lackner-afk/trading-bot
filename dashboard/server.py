@@ -446,10 +446,14 @@ class DashboardServer:
         strategy = bot.daily_trend
         donchian = strategy.rule == 'donchian'
         ema = strategy.rule == 'ema'
+        rsi = strategy.rule == 'rsi'
         coins = []
         for symbol, v in sorted(strategy.last_votes.items()):
             spread = None
-            if ema:
+            if rsi:
+                # Balken = RSI 0–100; Striche bei rsi_low/rsi_high zeigt die Fußzeile
+                score = min(1.0, max(0.0, (v.rsi or 0.0) / 100))
+            elif ema:
                 # Abstand schnelle zu langsamer EMA; ±5 % füllen den Balken, 0,5 = Wende
                 spread = (v.ema_fast / v.ema_slow - 1) if v.ema_slow else 0.0
                 score = min(1.0, max(0.0, 0.5 + spread * 10))
@@ -467,6 +471,7 @@ class DashboardServer:
                 'hold': v.hold,
                 'direction': v.direction,
                 'spread': spread,
+                'rsi': v.rsi,
                 'upper': v.upper,
                 'time': v.candle_date.isoformat(timespec='seconds'),
                 'regime': None,
@@ -475,14 +480,17 @@ class DashboardServer:
             })
         last_cycle = getattr(bot, '_last_cycle_at', None)
         return {
-            'threshold': 0.5 if ema else 1.0 if donchian else strategy.min_votes / 5,
+            'threshold': strategy.rsi_high / 100 if rsi else 0.5 if ema else 1.0 if donchian else strategy.min_votes / 5,
             'scale_min': 0.0,
-            'kind': 'ema' if ema else 'donchian' if donchian else 'daily_trend',
+            'kind': 'rsi' if rsi else 'ema' if ema else 'donchian' if donchian else 'daily_trend',
             'entry_days': strategy.entry_days,
             'exit_days': strategy.exit_days,
             'ema_fast': strategy.ema_fast,
             'ema_slow': strategy.ema_slow,
             'timeframe': strategy.timeframe,
+            'rsi_period': strategy.rsi_period,
+            'rsi_low': strategy.rsi_low,
+            'rsi_high': strategy.rsi_high,
             'feed': type(bot.crypto_feed).__name__,
             'last_cycle': last_cycle.isoformat(timespec='seconds') if last_cycle else None,
             'coins': coins,
@@ -595,6 +603,8 @@ class DashboardServer:
         rule = cfg.get('rule')
         if rule == 'donchian':
             return 'Donchian-Ausbruch'
+        if rule == 'rsi':
+            return f"RSI {cfg.get('rsi_period', 14)} gegen den Swing, long/short"
         if rule == 'ema':
             return f"EMA {cfg.get('ema_fast', 20)}/{cfg.get('ema_slow', 50)} long/short"
         return strategy_name('daily_trend')

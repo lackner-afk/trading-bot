@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from strategies.daily_trend import DailyTrendStrategy, TrendVote, donchian_hold, ema_direction, vote_count
+from strategies.daily_trend import DailyTrendStrategy, TrendVote, donchian_hold, ema_direction, rsi_swing, vote_count
 from tests.conftest import run
 
 
@@ -195,3 +195,32 @@ def test_spot_bot_shortet_nie(make_bot):
     bot = _ema_bot(make_bot, {'BTC_EUR': -1}, spot_only=True)
     run(bot._daily_trend_step('BTC_EUR', {}))
     assert bot.portfolio.positions == {}
+
+
+# --- RSI 14 gegen den Swing (Swing-2) ---
+
+def test_rsi_swing_ohne_blick_in_die_zukunft():
+    rng = np.random.default_rng(5)
+    close = pd.Series(100 * np.exp(np.cumsum(rng.normal(0, 0.01, 800))))
+    full = rsi_swing(close, 14, 30, 70)
+    assert set(full.unique()) <= {1, 0, -1}
+    for t in (300, 500, 799):
+        assert rsi_swing(close.iloc[:t + 1], 14, 30, 70).iloc[-1] == full.iloc[t]
+
+
+def test_rsi_evaluate_dreht_gegen_den_swing():
+    strat = DailyTrendStrategy({'rule': 'rsi'})
+    assert strat.timeframe == '1h'
+    up = _frame(np.linspace(100, 200, 200))          # stark gestiegen → RSI hoch → short
+    down = _frame(np.linspace(200, 100, 200))        # stark gefallen → RSI tief → long
+    vote = strat.evaluate('BTC_EUR', up)
+    assert vote.target == -1 and 'short' in vote.describe() and vote.rsi > 70
+    assert strat.evaluate('BTC_EUR', down).target == 1
+    assert strat.evaluate('BTC_EUR', up.iloc[:100]) is None   # RSI noch nicht eingeschwungen
+
+
+def test_rsi_haelt_richtung_zwischen_den_schwellen():
+    # Erst Absturz (RSI < 30 → long), dann Seitwärts: bleibt long, bis RSI > 70
+    close = pd.Series(np.r_[np.linspace(200, 100, 60), 100 + np.sin(np.arange(200)) * 0.5])
+    sig = rsi_swing(close, 14, 30, 70)
+    assert sig.iloc[59] == 1 and sig.iloc[-1] == 1

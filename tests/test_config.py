@@ -26,7 +26,7 @@ def test_trend1_bleibt_bei_drei_coins():
 
 
 def test_alle_drei_bots_starten_mit_1000_euro():
-    for overlay in (None, 'daily_trend.yaml', 'ema_4h.yaml'):
+    for overlay in (None, 'daily_trend.yaml', 'ema_4h.yaml', 'rsi_1h.yaml'):
         config = _load(overlay)
         assert config['general']['start_capital'] == 1000
         assert config['general']['mode'] == 'paper'
@@ -49,3 +49,13 @@ def test_dockerfile_kopiert_alle_overlays():
     import re
     for overlay in re.findall(r'BOT_CONFIG_OVERLAY:\s*(\S+)', compose):
         assert f'COPY {overlay} {overlay}' in dockerfile
+
+
+def test_swing2_rsi_long_short():
+    swing2 = _load('rsi_1h.yaml')
+    assert swing2['exchange_rules']['spot_only'] is False
+    assert swing2['risk']['max_leverage'] == 1
+    assert swing2['risk']['max_concurrent_positions'] == 4
+    dt = swing2['strategies']['daily_trend']
+    assert (dt['rule'], dt['timeframe'], dt['rsi_low'], dt['rsi_high']) == ('rsi', '1h', 30, 70)
+    assert swing2['strategies']['momentum']['pairs'] == ['BTC_EUR', 'ETH_EUR', 'SOL_EUR', 'XRP_EUR']
