@@ -26,7 +26,7 @@ def test_trend1_bleibt_bei_drei_coins():
 
 
 def test_alle_drei_bots_starten_mit_1000_euro():
-    for overlay in (None, 'daily_trend.yaml', 'ema_4h.yaml', 'rsi_1h.yaml', 'ema_4h_filter.yaml'):
+    for overlay in (None, 'daily_trend.yaml', 'ema_4h.yaml', 'rsi_1h.yaml', 'ema_4h_filter.yaml', 'snapback_15m.yaml'):
         config = _load(overlay)
         assert config['general']['start_capital'] == 1000
         assert config['general']['mode'] == 'paper'
@@ -69,3 +69,13 @@ def test_swing3_ema_mit_puffer_und_tagesfilter():
     dt = swing3['strategies']['daily_trend']
     assert (dt['rule'], dt['timeframe'], dt['ema_band'], dt['trend_timeframe']) == ('ema', '4h', 0.01, '1d')
     assert swing3['dashboard']['bot_name'] == 'Swing-3'
+
+
+def test_konter1_gegenbewegung_nur_long_mit_spot_regeln():
+    konter = _load('snapback_15m.yaml')
+    assert konter['exchange_rules']['spot_only'] is True       # echte Fusion-Regeln
+    assert konter['risk']['max_concurrent_positions'] == 4
+    dt = konter['strategies']['daily_trend']
+    assert (dt['rule'], dt['timeframe'], dt['snap_threshold'], dt['snap_hold_hours'], dt['snap_long_only']) \
+        == ('snapback', '15m', 0.04, 6, True)
+    assert konter['dashboard']['bot_name'] == 'Konter-1'

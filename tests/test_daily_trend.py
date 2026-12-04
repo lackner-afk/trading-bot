@@ -4,7 +4,8 @@ import pandas as pd
 import pytest
 
 from strategies.daily_trend import (DailyTrendStrategy, TrendVote, donchian_hold, ema_band_direction,
-                                   ema_direction, higher_tf_direction, rsi_swing, vote_count)
+                                   ema_direction, higher_tf_direction, rsi_swing, snapback_state,
+                                   vote_count)
 from tests.conftest import run
 
 
@@ -299,3 +300,51 @@ def test_tagesfilter_schliesst_position(make_bot):
     bot.daily_trend.last_trend['BTC_EUR'] = up_d          # Tagestrend dreht dagegen
     run(bot._daily_trend_step('BTC_EUR', {}))
     assert 'BTC_EUR' not in bot.portfolio.positions
+
+
+# --- Konter-1: Gegenbewegung ---
+
+def _closes15(values):
+    return pd.Series(values, index=pd.date_range('2024-01-01', periods=len(values), freq='15min'), dtype=float)
+
+
+def test_gegenbewegung_kauft_nach_absturz_und_verkauft_bei_halber_erholung():
+    # flach, dann −5 % binnen einer Stunde, dann Erholung um 2 %
+    close = _closes15([100] * 10 + [99, 98, 96.5, 95] + [95.5, 96, 96.8, 97.0, 97.5])
+    s = snapback_state(close, 0.04, 24, 4, long_only=True)
+    entry = 13                                       # 95 = −5 % gegenüber 100 vor 4 Kerzen
+    assert s.iloc[entry - 1] == 0 and s.iloc[entry] == 1
+    assert s.iloc[entry + 3] == 1                    # 96,8 < 95 · 1,02 = 96,9
+    assert s.iloc[entry + 4] == 0                    # 97,0 >= 96,9 → raus
+
+
+def test_gegenbewegung_zeitstopp_und_kein_neuer_einstieg_ohne_neues_ueberschreiten():
+    close = _closes15([100] * 10 + [95] + [94.9] * 40)
+    s = snapback_state(close, 0.04, 24, 4, long_only=True)
+    assert s.iloc[10] == 1
+    assert s.iloc[10 + 23] == 1 and s.iloc[10 + 24] == 0     # nach 6 h raus
+    assert (s.iloc[10 + 24:] == 0).all()
+
+
+def test_gegenbewegung_nur_long_shortet_nie_und_ohne_blick_in_die_zukunft():
+    rng = np.random.default_rng(3)
+    close = pd.Series(100 * np.exp(np.cumsum(rng.normal(0, 0.012, 3000))),
+                      index=pd.date_range('2024-01-01', periods=3000, freq='15min'))
+    full = snapback_state(close, 0.04, 24, 4, long_only=True)
+    assert set(full.unique()) <= {0, 1} and full.sum() > 0
+    both = snapback_state(close, 0.04, 24, 4)
+    assert (both == -1).any()
+    for t in (500, 1500, 2999):
+        assert snapback_state(close.iloc[:t + 1], 0.04, 24, 4, long_only=True).iloc[-1] == full.iloc[t]
+
+
+def test_snapback_evaluate_und_label():
+    strat = DailyTrendStrategy({'rule': 'snapback', 'snap_threshold': 0.04, 'snap_hold_hours': 6})
+    assert strat.timeframe == '15m' and strat.bars_per_hour == 4 and strat.hold_bars == 24
+    assert 'nur long' in strat.label
+    close = [100] * 60 + [99, 98, 96.5, 95]
+    idx = pd.date_range('2024-01-01', periods=len(close), freq='15min')
+    df = pd.DataFrame({'high': close, 'low': close, 'close': close}, index=idx, dtype=float)
+    vote = strat.evaluate('BTC_EUR', df)
+    assert vote.target == 1 and '−5.0%' not in vote.describe() and '-5.0%' in vote.describe()
+    assert strat.evaluate('BTC_EUR', df.iloc[:20]) is None

@@ -59,21 +59,8 @@ def d1_vol_breakout(df, k):
 
 
 def d2_snapback(df, thr, hold_h=6):
-    c = df.c.to_numpy()
-    r = (df.c / df.c.shift(BAR) - 1).to_numpy()
-    out, s, entry, since = [], 0, 0.0, 0
-    for i in range(len(c)):
-        if s == 1 and (c[i] >= entry * (1 + thr / 2) or i - since >= hold_h * BAR):
-            s = 0
-        elif s == -1 and (c[i] <= entry * (1 - thr / 2) or i - since >= hold_h * BAR):
-            s = 0
-        if s == 0 and i > 0:
-            if r[i] <= -thr and not r[i - 1] <= -thr:
-                s, entry, since = 1, c[i], i
-            elif r[i] >= thr and not r[i - 1] >= thr:
-                s, entry, since = -1, c[i], i
-        out.append(s)
-    return pd.Series(out, index=df.index)
+    """Dieselbe Funktion wie live (Konter-1, rule: snapback)."""
+    return opt.dt.snapback_state(df.c, thr, hold_h * BAR, BAR)
 
 
 def d3_us_open(df):

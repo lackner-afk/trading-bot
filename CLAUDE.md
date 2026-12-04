@@ -34,6 +34,8 @@ POSITION_FRACTION=0.2 MAX_POSITIONS=2 python tools/robustness_daily.py
 > overlay `config/ema_4h.yaml`). Swing-2 (RSI 14 on 1h, overlay `config/rsi_1h.yaml`) ran 29.11.–04.12.2026 and was switched off
 > (−68 % in the 2023–25 check). Since 04.12.2026 Swing-3: like Swing-1 plus a 1 % EMA band and a daily
 > EMA 20/50 filter (flat when the daily trend disagrees), overlay `config/ema_4h_filter.yaml`.
+> Since 04.12.2026 also Konter-1 (snapback on 15m candles, long only, real spot rules, overlay
+> `config/snapback_15m.yaml`) — a paper experiment that does NOT pass its backtest criteria.
 > Only Swing-1/-3 have `spot_only: false`. Momentum, scalper, ML and confluence are all
 > `enabled: false`. Measured evidence and its limits: `docs/BACKTEST_BEFUNDE.md`,
 > section "Unabhängige Prüfung (17.11.2026)".
@@ -174,6 +176,10 @@ All feeds compute these on candle data:
 - Swing-3 (`config/ema_4h_filter.yaml`): `rule: ema` plus `ema_band: 0.01` (`ema_band_direction`) and
   `trend_timeframe: 1d` — `fetch_daily` also loads the daily candles into `last_trend`; target 0 when the
   daily EMA 20/50 disagrees, no decision (None) without them. Same functions in `tools/backtest_swing_opt.py`
+- `rule: snapback` (Konter-1, `config/snapback_15m.yaml`): `timeframe: 15m`, `snapback_state()` — long when the
+  close fell ≥ `snap_threshold` (4 %) versus one hour earlier (only on crossing the threshold), out at +threshold/2
+  from the entry candle's close or after `snap_hold_hours` (6 h). `snap_long_only: true`, spot rules.
+  Same function in `tools/backtest_day.py`
 - `TrendVote.target` (+1/−1/0) drives `_daily_trend_step`; the open candle is dropped in `closed_candles()`
 - No TP/SL; 1x. Same functions are used by `tools/backtest_daily.py` and `tools/backtest_longshort.py`
 - Below ~150 € the 30 € minimum order exceeds the 20 % position limit (only via `allow_min_order_exception`, logged as `[RISIKO]`)
@@ -370,7 +376,7 @@ Exchange-side safety net, independent of `core/risk_manager.py`:
 
 - `./deploy/vps/deploy.sh` rsyncs to `deploy@91.98.234.212:/home/deploy/trading-bot` and runs `docker compose up -d --build --remove-orphans`
 - Containers: `trading-bot` (Panda-9, dashboard on 127.0.0.1:3400, `DASHBOARD_HOST=0.0.0.0` inside), `trading-trend` (Trend-1, :3401),
-  `trading-swing` (Swing-1, :3402), `trading-swing3` (Swing-3, :3404) and `trading-recorder`
+  `trading-swing` (Swing-1, :3402), `trading-swing3` (Swing-3, :3404), `trading-konter` (Konter-1, :3405) and `trading-recorder`
   (Swing-2's volume `swing2_state` is kept as a backup); each bot has its own `/state` volume (`BOT_STATE_DIR`);
   the Panda-9 dashboard switches to the others via `DASHBOARD_PEERS`
 - nginx + Let's Encrypt in front: https://bot.silvertoast.at

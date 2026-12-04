@@ -766,3 +766,11 @@ Ungleichgewicht 100 bps +0,025/+0,029/+0,012). 26,5 % der Stunden bewegen sich >
 - Am nächsten dran: Gegenbewegung nur long (D2 3 %: −10 % / −7 %; Nachbar 4 %: +11 % /
   −2 % bei nur 18 Trades/Monat). Das ist kein Daytrading mehr und besteht trotzdem nicht.
 - Fazit für Fusion Stufe 1: Viel handeln und deutlich Plus machen schließen sich aus.
+
+**Entscheidung (Nici, 04.12.2026):** Gegenbewegung 4 % nur long läuft trotzdem als
+Paper-Experiment **Konter-1** (`config/snapback_15m.yaml`, `rule: snapback`, Container
+`trading-konter`, 127.0.0.1:3405, 1000 €, echte Spot-Regeln). Live-Fassung = echtes
+„nur long" (`snapback_state(..., long_only=True)`, Shorts blockieren keine Käufe) — das
+rechnet leicht anders als die Tabelle oben: Prüfung +15,8 % (DD −13 %, 19 Tr/Mon),
+Auswahl −1,1 % (DD −5 %, 9 Tr/Mon), brutto +51 % / +4,5 %. Die 5-%-Schwelle sähe
+nachträglich besser aus (+36 % / +2,4 %) — bewusst NICHT gewählt (Auswahl im Nachhinein).

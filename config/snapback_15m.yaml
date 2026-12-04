@@ -1,0 +1,31 @@
+# Overlay für den Paper-Bot Konter-1 (seit 04.12.2026): Gegenbewegung auf 15m-Kerzen.
+# Fällt eine Coin binnen einer Stunde um 4 % oder mehr, kauft der Bot; raus, sobald
+# sie 2 % ab der Einstiegskerze zurückgeholt hat, spätestens nach 6 Stunden.
+# Nur long — darum mit den echten Spot-Regeln von Fusion (spot_only bleibt true).
+# Wird über settings.yaml gelegt (BOT_CONFIG_OVERLAY=config/snapback_15m.yaml).
+#
+# Backtest (04.12.2026): docs/BACKTEST_BEFUNDE.md, „Daytrading". Diese Fassung
+# (nur long, Shorts blockieren nichts): Prüfung 12/2023–11/2025 +15,8 % (19 Trades/
+# Monat), letzte 12 Monate −1,1 % (9 Trades/Monat), 0,25 % Gebühr. Besteht die
+# Kriterien NICHT — Paper-Experiment auf Nicis Wunsch, zum Zuschauen.
+
+general:
+  start_capital: 1000
+
+strategies:
+  confluence:
+    enabled: false
+  daily_trend:
+    enabled: true
+    rule: snapback
+    timeframe: 15m
+    snap_threshold: 0.04
+    snap_hold_hours: 6
+    snap_long_only: true
+    check_interval_s: 60      # jede Minute abgleichen, neue Kerze alle 15 Minuten
+
+risk:
+  max_concurrent_positions: 4   # eine je Coin (BTC, ETH, SOL, XRP), je 20 %
+
+dashboard:
+  bot_name: Konter-1

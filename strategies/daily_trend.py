@@ -35,6 +35,14 @@ dazwischen Richtung halten (gegen das Hin-und-her an der Kreuzung);
 in dieselbe Richtung zeigt, sonst draußen. Backtest: docs/BACKTEST_BEFUNDE.md,
 „Swing-Optimierung" (Variante A7). tools/backtest_swing_opt.py nutzt dieselben Funktionen.
 
+Fünfte Regel (`rule: snapback`, Konter-1 seit 04.12.2026, `config/snapback_15m.yaml`):
+Gegenbewegung auf 15m-Kerzen — fällt der Kurs binnen einer Stunde um `snap_threshold`
+(4 %), long; raus, wenn er die Hälfte davon zurückgeholt hat (+2 % ab Einstiegskerze)
+oder nach `snap_hold_hours` (6 h). Nur long (`snap_long_only`), darum spot-tauglich.
+Backtest: docs/BACKTEST_BEFUNDE.md, „Daytrading" (Nachbar D2 4 % nur long, besteht die
+Kriterien NICHT — Paper-Experiment auf Nicis Wunsch). tools/backtest_day.py nutzt
+dieselbe Funktion.
+
 Kurse: öffentliche Kraken-Kerzen in EUR (kein Key nötig). Fusion liefert
 die Ausführungspreise wie bei jeder anderen Strategie.
 """
@@ -138,6 +146,32 @@ def higher_tf_direction(direction_hi: pd.Series, length_hi: pd.Timedelta,
     return pd.Series(merged['v'].fillna(0).astype(int).to_numpy(), index=index_lo)
 
 
+def snapback_state(close: pd.Series, threshold: float, hold_bars: int,
+                   bars_per_hour: int = 4, long_only: bool = False) -> pd.Series:
+    """
+    Gegenbewegung: Kursänderung über die letzte Stunde <= -threshold → long,
+    >= +threshold → short (nicht bei long_only). Einstieg nur beim Überschreiten
+    der Schwelle (nicht, solange sie überschritten bleibt). Raus, wenn der
+    Schlusskurs threshold/2 in Gewinnrichtung von der Einstiegskerze liegt oder
+    nach hold_bars Kerzen. Hängt vom Weg ab — über die Historie fortgeschrieben.
+    """
+    c = close.to_numpy()
+    r = (close / close.shift(bars_per_hour) - 1).to_numpy()
+    out, state, entry, since = [], 0, 0.0, 0
+    for i in range(len(c)):
+        if state == 1 and (c[i] >= entry * (1 + threshold / 2) or i - since >= hold_bars):
+            state = 0
+        elif state == -1 and (c[i] <= entry * (1 - threshold / 2) or i - since >= hold_bars):
+            state = 0
+        if state == 0 and i > 0:
+            if r[i] <= -threshold and not r[i - 1] <= -threshold:
+                state, entry, since = 1, c[i], i
+            elif not long_only and r[i] >= threshold and not r[i - 1] >= threshold:
+                state, entry, since = -1, c[i], i
+        out.append(state)
+    return pd.Series(out, index=close.index)
+
+
 def rsi_wilder(close: pd.Series, n: int) -> pd.Series:
     """RSI nach Wilder (geglättet mit 1/n). Nur Vergangenes, kein Blick in die Zukunft."""
     d = close.diff()
@@ -180,6 +214,8 @@ class TrendVote:
     rsi: Optional[float] = None
     # Nur EMA mit trend_timeframe: Richtung des größeren Zeitrahmens
     trend: Optional[int] = None
+    # Nur snapback: Kursänderung über die letzte Stunde
+    move_1h: Optional[float] = None
 
     @property
     def target(self) -> int:
@@ -190,6 +226,10 @@ class TrendVote:
 
     def describe(self) -> str:
         """Einzeiler für Log und Dashboard."""
+        if self.move_1h is not None:
+            verdict = {1: 'long', -1: 'short', 0: 'draußen'}[self.direction]
+            price = f"{self.close:.2f}" if self.close >= 10 else f"{self.close:.4f}"
+            return f"Schluss {price} · 1 h {self.move_1h:+.1%} → {verdict}"
         if self.rsi is not None:
             verdict = {1: 'long', -1: 'short', 0: 'draußen'}[self.direction]
             return f"Schluss {self.close:.4g} · RSI {self.rsi:.0f} → {verdict}"
@@ -226,13 +266,18 @@ class DailyTrendStrategy:
         self.trend_length = (pd.Timedelta(self.trend_timeframe.replace('d', 'D').replace('m', 'min'))
                              if self.trend_timeframe else None)
         self.last_trend: Dict[str, pd.DataFrame] = {}
-        if self.rule not in ('vote', 'donchian', 'ema', 'rsi'):
+        self.snap_threshold = float(self.config.get('snap_threshold', 0.04))
+        self.snap_hold_hours = float(self.config.get('snap_hold_hours', 6))
+        self.snap_long_only = bool(self.config.get('snap_long_only', True))
+        if self.rule not in ('vote', 'donchian', 'ema', 'rsi', 'snapback'):
             raise ValueError(f"daily_trend.rule unbekannt: {self.rule}")
         # Kerzenlänge: Tageskerzen für vote/donchian, 4h für ema, 1h für rsi (änderbar)
-        default_tf = {'ema': '4h', 'rsi': '1h'}.get(self.rule, '1d')
+        default_tf = {'ema': '4h', 'rsi': '1h', 'snapback': '15m'}.get(self.rule, '1d')
         self.timeframe = self.config.get('timeframe', default_tf)
         self.candle_length = pd.Timedelta(self.timeframe.replace('d', 'D').replace('m', 'min'))
         self.history = DAILY_HISTORY if self.timeframe == '1d' else KRAKEN_MAX_CANDLES
+        self.bars_per_hour = max(1, int(pd.Timedelta('1h') / self.candle_length))
+        self.hold_bars = int(round(self.snap_hold_hours * self.bars_per_hour))
         self.last_votes: Dict[str, TrendVote] = {}
         self._exchange = None
 
@@ -243,6 +288,10 @@ class DailyTrendStrategy:
 
     @property
     def label(self) -> str:
+        if self.rule == 'snapback':
+            side = 'nur long' if self.snap_long_only else 'long/short'
+            return (f"Gegenbewegung auf {self.timeframe}-Kerzen ab {self.snap_threshold:.0%} in 1 h, "
+                    f"raus bei halber Erholung oder nach {self.snap_hold_hours:g} h, {side}")
         if self.rule == 'rsi':
             return (f"RSI {self.rsi_period} auf {self.timeframe}-Kerzen, long unter "
                     f"{self.rsi_low:g}, short über {self.rsi_high:g}")
@@ -299,12 +348,29 @@ class DailyTrendStrategy:
             need = self.ema_slow * 3   # EMA eingeschwungen
         elif self.rule == 'rsi':
             need = self.rsi_period * 10   # RSI eingeschwungen
+        elif self.rule == 'snapback':
+            need = 2 * self.bars_per_hour + self.hold_bars
         else:
             need = max(int(r[3:]) for r in RULES)
         if daily is None or len(daily) <= need:
             self.logger.warning(f"{symbol}: zu wenig Kerzen ({0 if daily is None else len(daily)})")
             return None
         close = daily['close']
+        if self.rule == 'snapback':
+            direction = int(snapback_state(close, self.snap_threshold, self.hold_bars,
+                                           self.bars_per_hour, self.snap_long_only).iloc[-1])
+            vote = TrendVote(
+                symbol=symbol,
+                votes=direction,
+                hold=direction > 0,
+                candle_date=close.index[-1].to_pydatetime(),
+                close=float(close.iloc[-1]),
+                rules={'gegenbewegung': direction > 0},
+                direction=direction,
+                move_1h=float(close.iloc[-1] / close.iloc[-1 - self.bars_per_hour] - 1),
+            )
+            self.last_votes[symbol] = vote
+            return vote
         if self.rule == 'rsi':
             direction = int(rsi_swing(close, self.rsi_period, self.rsi_low, self.rsi_high).iloc[-1])
             vote = TrendVote(
