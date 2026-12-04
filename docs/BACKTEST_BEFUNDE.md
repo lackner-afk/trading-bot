@@ -695,3 +695,74 @@ Swing-2 mit 4h EMA 9/21 −47 % / +32 %, mit Tages-EMA −45 % / +1,5 % — beid
 127.0.0.1:3404, 1000 €) neben Swing-1. **Swing-2 abgeschaltet** (Stand 948,87 €, offen
 4 Longs; Datenbank bleibt im Volume `swing2_state`). Puffer und Tagesfilter rechnen live
 und im Backtest mit denselben Funktionen (`ema_band_direction`, `higher_tf_direction`).
+
+## Daytrading (04.12.2026) — VOR dem Rechnen festgelegt
+
+Anlass: Nicis Frage nach einer Strategie mit „deutlich mehr Plus, aber viel Handel",
+ersatzweise „die schlechteste Strategie umdrehen".
+
+**Umdrehen geprüft (Werkzeug-Lauf mit `tools/backtest_swing_opt.py`-Regeln, Vorzeichen
+gedreht):** hilft nicht. RSI Ziel 50 normal −69 % / umgedreht −49 %, Zeit-Stopp 48 h
+−71 % / −35 %, Stop 2 ATR −73 % / −38 %, 1h EMA 9/21 −78 % / −80 % (Prüfung 12/23–11/25,
+0,25 %; letzte 12 Monate umgedreht ebenfalls −37 bis −73 %). Ohne Gebühr wären mehrere
+umgedrehte Regeln im Plus (+26 bis +55 %): **die Verluste sind Gebühren, nicht falsche
+Richtung** — die Umkehr zahlt dieselben.
+
+**Fusion-Gebühr geprüft (04.12.2026, `GET /v1/account` mit dem Read-Key):**
+`currentTier` „Tier 1", `fee 0.0025`, ein Satz für Maker und Taker; nächste Stufe
+„Tier 2" 0,21 % ab 100.000 € Volumen in 30 Tagen (laut Bitpanda bis 0,02 % in Stufe 7).
+Bei 1000 € Kapital bräuchte Stufe 2 das Hundertfache des Kapitals pro Monat an Umsatz.
+Spread Fusion (Stichprobe 18:30): 0–3 Basispunkte, BTC/ETH teils überkreuzt — neben
+25 Basispunkten Gebühr vernachlässigbar.
+
+**Hürde:** Ein Hin und Zurück kostet 0,5 %. Ein Daytrader muss im Schnitt pro Trade
+deutlich mehr als 0,5 % brutto verdienen. Darum nur Regeln, die selten, aber bei großen
+Bewegungen handeln.
+
+Kandidaten (feste Werte, keine Suche; Nachbarn in Klammern, nur zur Robustheit):
+| | Regel | Handel | Ausstieg |
+|---|---|---|---|
+| D1 | Volatilitäts-Ausbruch: long über Tageseröffnung + 0,5 × Vortagesspanne, short unter − 0,5 × (0,3 / 0,8) | höchstens 1 je Coin und UTC-Tag | Tagesende 00:00 UTC |
+| D2 | Gegenbewegung: 1h-Bewegung ≤ −3 % → long, ≥ +3 % → short (2 % / 4 %) | nach jedem Ausreißer | Ziel halbe Bewegung zurück (1,5 %) oder 6 h |
+| D3 | US-Start-Ausbruch: Spanne der ersten Stunde ab 9:30 New York, Ausbruch darüber long, darunter short | höchstens 1 je Coin und Tag | 16:00 New York |
+| D4 | Orderbuch-Ungleichgewicht (Binance, Recorder) | — | nur Vorstudie: 59 Tage reichen für keine Prüfung auf alten Daten; Informationskoeffizient ≥ 0,03 mit gleichem Vorzeichen in 3 Fenstern, sonst verworfen |
+
+Aufbau wie „Swing-Optimierung": Binance-15m-Kerzen, 20 % je Coin, Hebel 1, Ausführung
+nächste Eröffnung; Auswahl letzte 12 Monate, Prüfung 12/2023–11/2025; Gebühr 0,25 %,
+dazu 0,10 % und 0 % (brutto) als Einordnung; Leihe 0,02 %/Tag. Zusätzlich je Regel
+**nur long** — echt umsetzbar wäre auf Fusion nur das.
+**Kriterium:** in Auswahl UND Prüfung mit 0,25 % im Plus und vor Swing-3
+(Prüfung −19 %, Auswahl +21 %); Nachbarn ähnlich. Sonst kein Day-Bot.
+
+### Ergebnis (04.12.2026, `tools/backtest_day.py`, D4 als Einmal-Auswertung)
+
+D3 nur Mo–Fr (US-Börsentage) — beim Festlegen nicht ausdrücklich notiert, im Code
+von Anfang an so. Rendite mit 0,25 % / 0,10 % / brutto, Trades pro Monat (0,25 %):
+
+| Regel | Prüfung 12/23–11/25 | Auswahl 12/25–12/26 | Tr/Mon |
+|---|---|---|---|
+| D1 Vol-Ausbruch k 0,5 | −71 / −43 / +16 % | −54 / −26 / +6 % | 157 |
+| D1 nur long | −37 / +9 / +65 % | −33 / −15 / +1 % | 81 |
+| D2 Gegenbewegung 3 % | −58 / −41 / −17 % | −17 / −2 / +10 % | 81 |
+| D2 nur long | −10 / +28 / +67 % | −7 / +1 / +8 % | 42 |
+| D3 US-Start-Ausbruch | −67 / −26 / +62 % | −53 / −25 / +7 % | 159 |
+| D3 nur long | −45 / −7 / +38 % | −33 / −13 / +4 % | 79 |
+| Nachbar D2 4 % nur long | +11 / +29 / +43 % | −2 / +2 / +4 % | 18 |
+| Nachbar D1 k 0,8 nur long | −10 / +30 / +70 % | −27 / −15 / −5 % | 50 |
+
+(übrige Nachbarn: D1 k 0,3 und D2 2 % schlechter als die Hauptregeln, alle im Minus mit 0,25 %.)
+
+D4 Orderbuch/Flow (Binance-Recorder 06.10.–04.12.2026, BTC/ETH/SOL, nächste Stunde,
+Spearman-IC in drei Fenstern à 20 Tagen): kein Merkmal erfüllt |IC| ≥ 0,03 mit gleichem
+Vorzeichen in allen drei (bestes: 1h-Gegenbewegung −0,033/−0,030/−0,021;
+Ungleichgewicht 100 bps +0,025/+0,029/+0,012). 26,5 % der Stunden bewegen sich > 0,5 %,
+8,6 % > 1 %. **Verworfen.**
+
+**Bewertung: kein Day-Bot.**
+- Keine Regel ist mit 0,25 % in beiden Zeiträumen im Plus; keine schlägt Swing-3.
+- Brutto haben fast alle eine Kante (+16 bis +95 % in der Prüfung) — die Gebühr frisst
+  sie bei 40–160 Trades/Monat vollständig. Mit 0,10 % kämen einige „nur long"-Regeln
+  in der Prüfung (Bullenphase) ins Plus, in den letzten 12 Monaten keine deutlich.
+- Am nächsten dran: Gegenbewegung nur long (D2 3 %: −10 % / −7 %; Nachbar 4 %: +11 % /
+  −2 % bei nur 18 Trades/Monat). Das ist kein Daytrading mehr und besteht trotzdem nicht.
+- Fazit für Fusion Stufe 1: Viel handeln und deutlich Plus machen schließen sich aus.
