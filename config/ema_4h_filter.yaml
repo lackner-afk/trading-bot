@@ -1,0 +1,40 @@
+# Overlay für den Paper-Bot Swing-3 (seit 04.12.2026): EMA 20/50 auf 4h-Kerzen wie
+# Swing-1, aber mit zwei Zusätzen gegen dessen Hin-und-her:
+#   ema_band: 0.01      dreht erst, wenn die EMAs > 1 % auseinanderliegen
+#   trend_timeframe: 1d nur handeln, wenn die Tages-EMA 20/50 dieselbe Richtung
+#                       zeigt — sonst draußen (Euro)
+# Wird über settings.yaml gelegt (BOT_CONFIG_OVERLAY=config/ema_4h_filter.yaml).
+#
+# ACHTUNG: Bitpanda Fusion ist Spot-only und kann nicht shorten. Dieser Bot TUT
+# NUR SO (Paper). Leihkosten für Shorts sind nicht eingerechnet.
+#
+# Backtest (04.12.2026, Varianten vorab festgelegt, alle berichtet):
+# docs/BACKTEST_BEFUNDE.md, „Swing-Optimierung", Variante A7. Auswahl letzte
+# 12 Monate +21 % (Swing-1 −6 %), Prüfung 12/2023–11/2025 −19 % (Swing-1 −31 %,
+# Halten +114 %). Verfehlt die eigenen Kriterien knapp (tieferer Einbruch in der
+# Prüfung) — darum Vergleich unter echten Kursen, kein Ersatz für Swing-1.
+
+general:
+  start_capital: 1000
+
+exchange_rules:
+  spot_only: false          # nur Paper: Shorts zulassen (Hebel bleibt 1, risk.max_leverage)
+
+strategies:
+  confluence:
+    enabled: false
+  daily_trend:
+    enabled: true
+    rule: ema
+    timeframe: 4h
+    ema_fast: 20
+    ema_slow: 50
+    ema_band: 0.01
+    trend_timeframe: 1d
+    check_interval_s: 900     # Abgleich alle 15 Minuten, neue Kerze alle 4 Stunden
+
+risk:
+  max_concurrent_positions: 4   # eine je Coin (BTC, ETH, SOL, XRP), je 20 %
+
+dashboard:
+  bot_name: Swing-3

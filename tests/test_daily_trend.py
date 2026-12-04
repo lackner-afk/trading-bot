@@ -3,7 +3,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from strategies.daily_trend import DailyTrendStrategy, TrendVote, donchian_hold, ema_direction, rsi_swing, vote_count
+from strategies.daily_trend import (DailyTrendStrategy, TrendVote, donchian_hold, ema_band_direction,
+                                   ema_direction, higher_tf_direction, rsi_swing, vote_count)
 from tests.conftest import run
 
 
@@ -224,3 +225,77 @@ def test_rsi_haelt_richtung_zwischen_den_schwellen():
     close = pd.Series(np.r_[np.linspace(200, 100, 60), 100 + np.sin(np.arange(200)) * 0.5])
     sig = rsi_swing(close, 14, 30, 70)
     assert sig.iloc[59] == 1 and sig.iloc[-1] == 1
+
+
+# --- Swing-3: EMA mit Puffer und Tagesfilter ---
+
+def _frame4h(close, start='2024-01-01'):
+    close = pd.Series(close, index=pd.date_range(start, periods=len(close), freq='4h'), dtype=float)
+    return pd.DataFrame({'high': close * 1.01, 'low': close * 0.99, 'close': close})
+
+
+def test_puffer_haelt_richtung_bis_der_abstand_reicht():
+    rng = np.random.default_rng(5)
+    close = pd.Series(100 * np.exp(np.cumsum(rng.normal(0, 0.02, 800))))
+    plain = ema_direction(close, 20, 50)
+    band = ema_band_direction(close, 20, 50, 0.01)
+    assert set(band.unique()) <= {1, -1}
+    assert (band.diff() != 0).sum() < (plain.diff() != 0).sum()   # weniger Wechsel
+    # Ohne Puffer identisch mit der Basisregel
+    assert (ema_band_direction(close, 20, 50, 0.0) == plain).all()
+    # Kein Blick in die Zukunft
+    for t in (300, 500, 799):
+        assert ema_band_direction(close.iloc[:t + 1], 20, 50, 0.01).iloc[-1] == band.iloc[t]
+
+
+def test_grosser_zeitrahmen_nur_abgeschlossene_kerzen():
+    days = pd.Series([1, -1, 1], index=pd.date_range('2024-01-01', periods=3, freq='D'))
+    idx = pd.date_range('2024-01-01', periods=18, freq='4h')
+    got = higher_tf_direction(days, pd.Timedelta('1D'), idx, pd.Timedelta('4h'))
+    # Die 4h-Kerzen am 01.01. schließen vor dem Tagesschluss — bis auf die letzte (20:00, schließt 24:00)
+    assert list(got.iloc[:5]) == [0] * 5
+    assert got.iloc[5] == 1                       # 01.01. 20:00–24:00: Tageskerze 01.01. ist zu
+    assert list(got.iloc[6:11]) == [1] * 5
+    assert got.iloc[11] == -1                     # 02.01. 20:00: Tageskerze 02.01. ist zu
+
+
+def test_tagesfilter_geht_bei_widerspruch_raus():
+    strat = DailyTrendStrategy({'rule': 'ema', 'ema_band': 0.01, 'trend_timeframe': '1d'})
+    assert 'Puffer' in strat.label and '1d' in strat.label
+    up4h = _frame4h(np.linspace(100, 200, 300))
+    down4h = _frame4h(np.linspace(200, 100, 300))
+    # Tageskerzen enden vor der letzten 4h-Kerze
+    up_d = _frame(np.linspace(50, 100, 200))
+    up_d.index = pd.date_range(end=up4h.index[-1] - pd.Timedelta('1D'), periods=200, freq='D')
+    down_d = _frame(np.linspace(100, 50, 200))
+    down_d.index = up_d.index
+    assert strat.evaluate('BTC_EUR', up4h, up_d).target == 1
+    assert strat.evaluate('BTC_EUR', down4h, down_d).target == -1
+    vote = strat.evaluate('BTC_EUR', down4h, up_d)
+    assert vote.target == 0 and 'draußen' in vote.describe()
+    # Ohne Tageskerzen keine Entscheidung (statt blind zu handeln)
+    assert strat.evaluate('ETH_EUR', up4h) is None
+    assert strat.evaluate('BTC_EUR', up4h, up_d.iloc[:100]) is None
+
+
+def test_tagesfilter_schliesst_position(make_bot):
+    bot = make_bot({'general': {'start_capital': 1000},
+                    'exchange_rules': {'spot_only': False},
+                    'strategies': {'daily_trend': {'enabled': True, 'rule': 'ema', 'ema_band': 0.01,
+                                                   'trend_timeframe': '1d'}},
+                    'risk': {'max_concurrent_positions': 4}})
+    down4h = _frame4h(np.linspace(200, 100, 300))
+    down_d = _frame(np.linspace(100, 50, 200))
+    down_d.index = pd.date_range(end=down4h.index[-1] - pd.Timedelta('1D'), periods=200, freq='D')
+    up_d = _frame(np.linspace(50, 100, 200))
+    up_d.index = down_d.index
+
+    async def fetch(symbol):
+        return down4h
+    bot.daily_trend.fetch_daily = fetch
+    bot.daily_trend.last_trend['BTC_EUR'] = down_d
+    run(bot._daily_trend_step('BTC_EUR', {}))
+    assert bot.portfolio.positions['BTC_EUR'].side == 'short'
+    bot.daily_trend.last_trend['BTC_EUR'] = up_d          # Tagestrend dreht dagegen
+    run(bot._daily_trend_step('BTC_EUR', {}))
+    assert 'BTC_EUR' not in bot.portfolio.positions

@@ -587,3 +587,111 @@ Mit 0,1 % Gebühr: 1h RSI +27,4 % / +12,2 %, Swing-1 +5,8 % / +3,1 %.
 
 **Entscheidung (Nici, 29.11.2026):** 1h RSI 30/70 läuft als **Swing-2**
 (`config/rsi_1h.yaml`, `rule: rsi`, `spot_only: false`) mit 1000 € neben Swing-1.
+
+## Swing-Optimierung (04.12.2026) — VOR dem Rechnen festgelegt
+
+Anlass: Stand 04.12. Swing-1 998,98 € (Shorts +60 € offen, vier Wechsel-Trades −61 €),
+Swing-2 948,87 € (drei Gewinn-Trades, dann am 03.12. alles long in den Fall).
+
+**Schritt 1, Live-Trades nachgerechnet:** Mit Kraken-EUR-Kerzen und denselben
+Funktionen aus `strategies/daily_trend.py` entstehen exakt die Live-Wechsel
+(Swing-1: SOL 01.12. 04:00 UTC long, 03.12. 12:00 short; XRP 01.12. 12:00 long,
+03.12. 08:00 short. Swing-2: BTC 29.11. long, 01.12. 11:00 short, 03.12. 06:00 long;
+SOL 29.11. short, 03.12. 06:00 long; ETH/XRP seit 29.11. long). Der Backtest bildet
+den Live-Bot also richtig ab. Fehlerbilder:
+- **Swing-1 sägt:** Richtung stimmte (Shorts im Plus), aber zwei kurze Kreuzungen
+  drehten SOL und XRP für zwei Tage auf long — vier Verlust-Trades, zusammen −61 €.
+- **Swing-2 fängt fallende Messer:** RSI < 30 im Abwärtstrend heißt „weiter runter",
+  nicht „Boden". Ausstieg erst beim gegenteiligen Extrem (RSI > 70) gibt Gewinne zurück.
+
+**Schritt 2, Varianten (fest, keine Parameter-Suche).** Jede zielt auf genau ein
+Fehlerbild. Alle werden berichtet.
+
+Swing-1 (Basis 4h EMA 20/50, immer drin):
+| | Variante | gegen |
+|---|---|---|
+| A0 | Basis (live) | — |
+| A1 | Puffer 1 %: dreht erst, wenn die EMAs > 1 % auseinanderliegen | Sägen |
+| A2 | Puffer 0,5 × ATR 14 statt fester Prozent | Sägen |
+| A3 | Bestätigung: neue Richtung muss 2 Kerzen halten | Sägen |
+| A4 | Sperrzeit 24 h (6 Kerzen) nach jedem Wechsel | Sägen |
+| A5 | Draußen im 1-%-Band statt Gegenrichtung | Sägen |
+| A6 | Tagesfilter: nur handeln, wenn Tages-EMA 20/50 zustimmt, sonst draußen | Gegentrend |
+| A7 | A1 + A6 | beides |
+
+Swing-2 (Basis 1h RSI 14 30/70, gegen den Swing):
+| | Variante | gegen |
+|---|---|---|
+| B0 | Basis (live) | — |
+| B1 | Trendfilter: long nur bei 4h-EMA-20/50 long, short nur bei short; Gegenextrem → raus | fallendes Messer |
+| B2 | Ziel RSI 50: long raus über 50, short raus unter 50 | Gewinn zurückgeben |
+| B3 | Stop 2 × ATR 14 (Schlusskurs) ab Einstieg, danach draußen bis neues Signal | fallendes Messer |
+| B4 | Zeit-Stopp 48 h, danach draußen bis neues Signal | Hängenbleiben |
+| B5 | B1 + B2 | beides |
+
+Einstiege bei B1–B5 erst beim *Kreuzen* der 30/70-Linie (sonst stiege B3/B4 nach
+einem Stopp sofort wieder ein). B0 entspricht live (Zustand am Niveau).
+
+**Testaufbau.** Abweichung vom Plan: Die letzten 90 Tage taugen nicht als
+unberührte Prüfung — mit ihnen wurde am 29.11. Swing-2 ausgewählt. Darum:
+- **Auswahl** auf den letzten 12 Monaten (01.12.2025 – 04.12.2026),
+- **Prüfung** auf den zwei Jahren davor (01.12.2023 – 30.11.2025, Bullen- und
+  Bärenphasen, für Swing-Regeln noch nie benutzt),
+- **Live-Fenster** (ab 24.11. bzw. 29.11.) nur zur Information.
+Binance-USDT-Kerzen, 20 % je Coin, Hebel 1, 0,25 % je Seite, Ausführung nächste
+Eröffnung. **Neu: Leihkosten für Shorts** 0,02 % pro Tag (≈ 7 %/Jahr, Annahme;
+zusätzlich mit 0,05 % pro Tag gegengerechnet).
+
+**Kriterien für einen Sieger (alle müssen erfüllt sein):** in Auswahl UND Prüfung
+nach Kosten vor der Basis; nicht mehr Trades pro Monat als die Basis; größter
+Einbruch nicht tiefer als bei der Basis; Nachbarwerte (Puffer/Zeiten halb und
+doppelt) ähnlich gut. Gibt es keinen, ist das das Ergebnis.
+
+### Ergebnis (04.12.2026, `tools/backtest_swing_opt.py`)
+
+Leihe 0,02 %/Tag; mit 0,05 %/Tag bleibt jede Reihenfolge gleich (Shorts kosten
+dann 3–5 Punkte mehr). Rendite / größter Einbruch / Trades pro Monat:
+
+| Variante | Prüfung 12/23–11/25 | Auswahl 12/25–12/26 | live ab 24.11. |
+|---|---|---|---|
+| A0 Basis 4h EMA 20/50 | −31,0 % / −51 % / 14,0 | −6,0 % / −38 % / 14,4 | +2,9 % |
+| A1 Puffer 1 % | −40,5 % / −62 % / 7,1 | +17,5 % / −36 % / 5,7 | +7,3 % |
+| A2 Puffer 0,5 ATR | −23,3 % / −52 % / 7,4 | +15,8 % / −34 % / 6,8 | +7,3 % |
+| A3 Bestätigung 2 Kerzen | −26,5 % / −51 % / 13,2 | −0,7 % / −35 % / 13,1 | +1,4 % |
+| A4 Sperrzeit 24 h | −30,5 % / −50 % / 13,3 | −4,5 % / −37 % / 14,2 | +2,8 % |
+| A5 draußen im 1-%-Band | −28,7 % / −46 % / 24,6 | −8,2 % / −39 % / 23,3 | −1,2 % |
+| A6 Tagesfilter | −10,8 % / −49 % / 16,2 | +8,6 % / −31 % / 16,1 | +5,1 % |
+| A7 Puffer 1 % + Tagesfilter | −18,8 % / −55 % / 9,3 | +21,1 % / −31 % / 7,6 | +7,3 % |
+| B0 Basis 1h RSI 30/70 | −67,7 % / −71 % / 20,2 | −17,3 % / −39 % / 24,7 | −5,2 % (live −5,1 %) |
+| B1 Trendfilter 4h EMA | −53,8 % / −60 % / 20,0 | +7,8 % / −24 % / 24,6 | +1,3 % |
+| B2 Ziel RSI 50 | −68,8 % / −69 % / 80,2 | −46,9 % / −50 % / 86,4 | −4,0 % |
+| B3 Stop 2 ATR | −72,5 % / −73 % / 61,4 | −40,1 % / −46 % / 64,9 | −4,5 % |
+| B4 Zeit-Stopp 48 h | −70,9 % / −71 % / 66,0 | −42,4 % / −50 % / 68,4 | −4,7 % |
+| B5 Trendfilter + Ziel 50 | −43,1 % / −50 % / 37,8 | −18,8 % / −25 % / 39,9 | +0,2 % |
+| Halten (nur long) | +114 % / −47 % | −39 % / −45 % | −8 % |
+
+Nachbarwerte (`NEIGHBOURS=1`): Puffer+Tagesfilter 0,5 % −6,2 % / +16,7 % (DD −46/−30,
+11,1 Tr), 2 % −8,7 % / +28,5 % (DD −49/−27, 6,4 Tr) — beide in allen Punkten vor der
+Basis. Bestätigung 3 Kerzen −43 % in der Prüfung (A3 nicht robust). Trendfilter für
+Swing-2 mit 4h EMA 9/21 −47 % / +32 %, mit Tages-EMA −45 % / +1,5 % — beide vor B0.
+
+**Gegen die Kriterien:**
+- **Swing-1: kein Sieger nach den festgelegten Regeln.** A3/A4 erfüllen alles knapp,
+  aber die Nachbarn nicht (A3) bzw. nur ein Hauch Verbesserung (A4). A6 macht 2 Trades
+  pro Monat mehr, A7 hat in der Prüfung 4 Punkte tieferen Einbruch. Die **Tagesfilter-
+  Familie** (A6, A7, beide Nachbarn) ist der einzige Effekt, der in allen fünf Fassungen
+  und beiden Zeiträumen deutlich vorne liegt (+12 bis +25 bzw. +15 bis +35 Punkte).
+- **Swing-2: B1 (Trendfilter) erfüllt alle Kriterien**, Nachbarn auch. ABER: die Basis
+  B0 verliert in der Prüfung **−68 %** — die Auswahl am 29.11. war Glück; B1 verliert
+  dort immer noch −54 %. „Besser als sehr schlecht" ist nicht gut.
+- **Engere Ausstiege (B2–B4) verschlimmern alles:** 3–4 × so viele Trades, Gebühren.
+- **Alle Swing-Regeln verlieren in der Prüfung** (Bullenphase 2024/25), Halten +114 %.
+  Long/Short-Swing auf 4 Coins hat über zwei Jahre nirgends Geld verdient.
+- Live-Check: B0 im Backtest −5,2 %, live −5,1 % (passt). A0 +2,9 % vs. live −0,1 %:
+  Binance-USDT-Kerzen kreuzen anders als Kraken-EUR (Live-Nachbau mit Kraken war exakt).
+
+**Entscheidung (Nici, 04.12.2026):** A7 läuft als **Swing-3** (`config/ema_4h_filter.yaml`,
+`rule: ema` mit `ema_band: 0.01` und `trend_timeframe: 1d`, Container `trading-swing3`,
+127.0.0.1:3404, 1000 €) neben Swing-1. **Swing-2 abgeschaltet** (Stand 948,87 €, offen
+4 Longs; Datenbank bleibt im Volume `swing2_state`). Puffer und Tagesfilter rechnen live
+und im Backtest mit denselben Funktionen (`ema_band_direction`, `higher_tf_direction`).

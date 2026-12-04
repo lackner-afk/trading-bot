@@ -26,7 +26,7 @@ def test_trend1_bleibt_bei_drei_coins():
 
 
 def test_alle_drei_bots_starten_mit_1000_euro():
-    for overlay in (None, 'daily_trend.yaml', 'ema_4h.yaml', 'rsi_1h.yaml'):
+    for overlay in (None, 'daily_trend.yaml', 'ema_4h.yaml', 'rsi_1h.yaml', 'ema_4h_filter.yaml'):
         config = _load(overlay)
         assert config['general']['start_capital'] == 1000
         assert config['general']['mode'] == 'paper'
@@ -59,3 +59,13 @@ def test_swing2_rsi_long_short():
     dt = swing2['strategies']['daily_trend']
     assert (dt['rule'], dt['timeframe'], dt['rsi_low'], dt['rsi_high']) == ('rsi', '1h', 30, 70)
     assert swing2['strategies']['momentum']['pairs'] == ['BTC_EUR', 'ETH_EUR', 'SOL_EUR', 'XRP_EUR']
+
+
+def test_swing3_ema_mit_puffer_und_tagesfilter():
+    swing3 = _load('ema_4h_filter.yaml')
+    assert swing3['exchange_rules']['spot_only'] is False
+    assert swing3['risk']['max_leverage'] == 1
+    assert swing3['risk']['max_concurrent_positions'] == 4
+    dt = swing3['strategies']['daily_trend']
+    assert (dt['rule'], dt['timeframe'], dt['ema_band'], dt['trend_timeframe']) == ('ema', '4h', 0.01, '1d')
+    assert swing3['dashboard']['bot_name'] == 'Swing-3'

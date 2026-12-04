@@ -20,7 +20,7 @@ services:
       TZ: Europe/Vienna
       DASHBOARD_HOST: 0.0.0.0
       # Umschalter auf bot.silvertoast.at: der Trend-Bot über das interne Netz
-      DASHBOARD_PEERS: "trend|Trend-1|http://trend:8080,swing|Swing-1|http://swing:8080,swing2|Swing-2|http://swing2:8080"
+      DASHBOARD_PEERS: "trend|Trend-1|http://trend:8080,swing|Swing-1|http://swing:8080,swing3|Swing-3|http://swing3:8080"
     volumes:
       - state:/state
     # Nur lokal: nach außen geht es ausschließlich über nginx mit TLS.
@@ -87,11 +87,15 @@ services:
     mem_limit: 512m
     logging: *logging
 
-  # Vierter Paper-Bot: RSI 14 auf 1h-Kerzen, gegen den Swing, long UND short (nur
-  # simuliert). Overlay config/rsi_1h.yaml, eigene Datenbank.
-  swing2:
+  # Swing-2 (RSI 14 auf 1h) am 04.12.2026 abgeschaltet: verlor in der Prüfung
+  # 12/2023–11/2025 −68 % (docs/BACKTEST_BEFUNDE.md, „Swing-Optimierung").
+  # Seine Datenbank bleibt im Volume swing2_state (nicht gelöscht).
+
+  # Swing-3: wie Swing-1, aber mit 1-%-Puffer und Tagesfilter (nur simuliert
+  # long/short). Overlay config/ema_4h_filter.yaml, eigene Datenbank.
+  swing3:
     image: trading-bot:latest
-    container_name: trading-swing2
+    container_name: trading-swing3
     restart: unless-stopped
     env_file:
       - ../../config/secrets.env
@@ -99,11 +103,11 @@ services:
     environment:
       TZ: Europe/Vienna
       DASHBOARD_HOST: 0.0.0.0
-      BOT_CONFIG_OVERLAY: config/rsi_1h.yaml
+      BOT_CONFIG_OVERLAY: config/ema_4h_filter.yaml
     volumes:
-      - swing2_state:/state
+      - swing3_state:/state
     ports:
-      - "127.0.0.1:3403:8080"
+      - "127.0.0.1:3404:8080"
     depends_on: [bot]
     mem_limit: 512m
     logging: *logging
@@ -112,4 +116,5 @@ volumes:
   state:
   trend_state:
   swing_state:
-  swing2_state:
+  swing2_state:   # Swing-2 abgeschaltet, Daten bleiben
+  swing3_state:

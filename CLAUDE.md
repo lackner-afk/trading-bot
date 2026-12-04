@@ -28,11 +28,13 @@ POSITION_FRACTION=0.2 MAX_POSITIONS=2 python tools/backtest_daily.py
 POSITION_FRACTION=0.2 MAX_POSITIONS=2 python tools/robustness_daily.py
 ```
 
-> **Status 24.11.2026:** the only strategy that trades is `daily_trend` — three paper bots, all
+> **Status 04.12.2026:** the only strategy that trades is `daily_trend` — four paper bots, all
 > with 1000 €: Panda-9 (Donchian 20/10 on daily candles), Trend-1 (majority vote, overlay
 > `config/daily_trend.yaml`) and Swing-1 (EMA 20/50 on 4h candles, long AND simulated short,
-> overlay `config/ema_4h.yaml`). Since 29.11.2026 a fourth bot Swing-2 (RSI 14 on 1h candles, against
-> the swing: long below 30, short above 70, overlay `config/rsi_1h.yaml`). Only Swing-1/-2 have `spot_only: false`. Momentum, scalper, ML and confluence are all
+> overlay `config/ema_4h.yaml`). Swing-2 (RSI 14 on 1h, overlay `config/rsi_1h.yaml`) ran 29.11.–04.12.2026 and was switched off
+> (−68 % in the 2023–25 check). Since 04.12.2026 Swing-3: like Swing-1 plus a 1 % EMA band and a daily
+> EMA 20/50 filter (flat when the daily trend disagrees), overlay `config/ema_4h_filter.yaml`.
+> Only Swing-1/-3 have `spot_only: false`. Momentum, scalper, ML and confluence are all
 > `enabled: false`. Measured evidence and its limits: `docs/BACKTEST_BEFUNDE.md`,
 > section "Unabhängige Prüfung (17.11.2026)".
 
@@ -167,7 +169,11 @@ All feeds compute these on candle data:
   otherwise short; a direction change closes and reopens in the same step. Shorts only pass `_execute_signal`
   because that overlay sets `spot_only: false` (Fusion cannot short — paper comparison only, no borrow costs)
 - `rule: rsi` (Swing-2 overlay `config/rsi_1h.yaml`): `timeframe: 1h`, Wilder RSI 14 — long once RSI < 30, short once
-  RSI > 70, hold the direction in between (0 = flat before the first extreme). Same `rsi_swing()` in `tools/backtest_swing.py`
+  RSI > 70, hold the direction in between (0 = flat before the first extreme). Same `rsi_swing()` in `tools/backtest_swing.py`.
+  No bot runs it since 04.12.2026
+- Swing-3 (`config/ema_4h_filter.yaml`): `rule: ema` plus `ema_band: 0.01` (`ema_band_direction`) and
+  `trend_timeframe: 1d` — `fetch_daily` also loads the daily candles into `last_trend`; target 0 when the
+  daily EMA 20/50 disagrees, no decision (None) without them. Same functions in `tools/backtest_swing_opt.py`
 - `TrendVote.target` (+1/−1/0) drives `_daily_trend_step`; the open candle is dropped in `closed_candles()`
 - No TP/SL; 1x. Same functions are used by `tools/backtest_daily.py` and `tools/backtest_longshort.py`
 - Below ~150 € the 30 € minimum order exceeds the 20 % position limit (only via `allow_min_order_exception`, logged as `[RISIKO]`)
@@ -364,7 +370,8 @@ Exchange-side safety net, independent of `core/risk_manager.py`:
 
 - `./deploy/vps/deploy.sh` rsyncs to `deploy@91.98.234.212:/home/deploy/trading-bot` and runs `docker compose up -d --build --remove-orphans`
 - Containers: `trading-bot` (Panda-9, dashboard on 127.0.0.1:3400, `DASHBOARD_HOST=0.0.0.0` inside), `trading-trend` (Trend-1, :3401),
-  `trading-swing` (Swing-1, :3402), `trading-swing2` (Swing-2, :3403) and `trading-recorder`; each bot has its own `/state` volume (`BOT_STATE_DIR`);
+  `trading-swing` (Swing-1, :3402), `trading-swing3` (Swing-3, :3404) and `trading-recorder`
+  (Swing-2's volume `swing2_state` is kept as a backup); each bot has its own `/state` volume (`BOT_STATE_DIR`);
   the Panda-9 dashboard switches to the others via `DASHBOARD_PEERS`
 - nginx + Let's Encrypt in front: https://bot.silvertoast.at
 - Secrets only on the server: `config/secrets.env` (BITPANDA_API_KEY — a Fusion key, not a Bitpanda app key) and `config/dashboard.env`

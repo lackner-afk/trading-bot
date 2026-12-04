@@ -28,6 +28,13 @@ Swings mitnehmen statt Trends zu folgen. Ebenfalls nur Paper mit Shorts; Backtes
 (beste von acht vorab festgelegten Regeln — Vorsicht, Auswahl im Nachhinein):
 docs/BACKTEST_BEFUNDE.md, „Swing-2".
 
+Zusätze zur EMA-Regel (Swing-3 seit 04.12.2026, `config/ema_4h_filter.yaml`):
+`ema_band` — dreht erst, wenn die EMAs um mehr als diesen Anteil auseinanderliegen,
+dazwischen Richtung halten (gegen das Hin-und-her an der Kreuzung);
+`trend_timeframe` — handelt nur, wenn die EMA 20/50 auf diesem größeren Zeitrahmen
+in dieselbe Richtung zeigt, sonst draußen. Backtest: docs/BACKTEST_BEFUNDE.md,
+„Swing-Optimierung" (Variante A7). tools/backtest_swing_opt.py nutzt dieselben Funktionen.
+
 Kurse: öffentliche Kraken-Kerzen in EUR (kein Key nötig). Fusion liefert
 die Ausführungspreise wie bei jeder anderen Strategie.
 """
@@ -96,6 +103,41 @@ def ema_direction(close: pd.Series, fast: int, slow: int) -> pd.Series:
     return pd.Series((a > b).map({True: 1, False: -1}), index=close.index)
 
 
+def ema_band_direction(close: pd.Series, fast: int, slow: int, band: float) -> pd.Series:
+    """
+    Wie ema_direction, aber mit Puffer: long erst, wenn die schnelle EMA mehr als
+    `band` (Anteil, 0.01 = 1 %) über der langsamen liegt, short spiegelbildlich;
+    dazwischen die bisherige Richtung halten (am Anfang: Vorzeichen des Abstands).
+    Hängt vom Weg ab — über die ganze Historie fortgeschrieben.
+    """
+    a = close.ewm(span=fast).mean()
+    b = close.ewm(span=slow).mean()
+    out, state = [], 0
+    for g in ((a - b) / b).to_numpy():
+        if g > band:
+            state = 1
+        elif g < -band:
+            state = -1
+        elif state == 0:
+            state = 1 if g > 0 else -1
+        out.append(state)
+    return pd.Series(out, index=close.index)
+
+
+def higher_tf_direction(direction_hi: pd.Series, length_hi: pd.Timedelta,
+                        index_lo: pd.Index, length_lo: pd.Timedelta) -> pd.Series:
+    """
+    Für jede kleine Kerze die Richtung der zuletzt ABGESCHLOSSENEN großen Kerze
+    (Schlusszeit groß <= Schlusszeit klein). Kerzen sind nach ihrer Startzeit
+    benannt; 0, solange noch keine große Kerze abgeschlossen ist.
+    """
+    hi = pd.DataFrame({'t': direction_hi.index + length_hi,
+                       'v': direction_hi.to_numpy()}).sort_values('t')
+    lo = pd.DataFrame({'t': index_lo + length_lo})
+    merged = pd.merge_asof(lo, hi, on='t', direction='backward')
+    return pd.Series(merged['v'].fillna(0).astype(int).to_numpy(), index=index_lo)
+
+
 def rsi_wilder(close: pd.Series, n: int) -> pd.Series:
     """RSI nach Wilder (geglättet mit 1/n). Nur Vergangenes, kein Blick in die Zukunft."""
     d = close.diff()
@@ -136,6 +178,8 @@ class TrendVote:
     ema_slow: Optional[float] = None
     # Nur RSI: aktueller Wert
     rsi: Optional[float] = None
+    # Nur EMA mit trend_timeframe: Richtung des größeren Zeitrahmens
+    trend: Optional[int] = None
 
     @property
     def target(self) -> int:
@@ -150,10 +194,13 @@ class TrendVote:
             verdict = {1: 'long', -1: 'short', 0: 'draußen'}[self.direction]
             return f"Schluss {self.close:.4g} · RSI {self.rsi:.0f} → {verdict}"
         if self.direction is not None:
-            verdict = 'long' if self.direction > 0 else 'short'
+            verdict = {1: 'long', -1: 'short', 0: 'draußen'}[self.direction]
             f = (lambda x: f"{x:.2f}") if self.close >= 10 else (lambda x: f"{x:.4f}")
+            extra = ''
+            if self.trend is not None:
+                extra = f" · großer Trend {({1: 'long', -1: 'short', 0: 'offen'})[self.trend]}"
             return (f"Schluss {f(self.close)} · EMA schnell {f(self.ema_fast)} · "
-                    f"langsam {f(self.ema_slow)} → {verdict}")
+                    f"langsam {f(self.ema_slow)}{extra} → {verdict}")
         verdict = 'halten' if self.hold else 'draußen'
         if self.upper is not None:
             return (f"Schluss {self.close:.2f} · Hoch {self.upper:.2f} · Tief {self.lower:.2f} → {verdict}")
@@ -174,6 +221,11 @@ class DailyTrendStrategy:
         self.rsi_period = int(self.config.get('rsi_period', 14))
         self.rsi_low = float(self.config.get('rsi_low', 30))
         self.rsi_high = float(self.config.get('rsi_high', 70))
+        self.ema_band = float(self.config.get('ema_band', 0))
+        self.trend_timeframe = self.config.get('trend_timeframe')   # z. B. '1d', nur rule: ema
+        self.trend_length = (pd.Timedelta(self.trend_timeframe.replace('d', 'D').replace('m', 'min'))
+                             if self.trend_timeframe else None)
+        self.last_trend: Dict[str, pd.DataFrame] = {}
         if self.rule not in ('vote', 'donchian', 'ema', 'rsi'):
             raise ValueError(f"daily_trend.rule unbekannt: {self.rule}")
         # Kerzenlänge: Tageskerzen für vote/donchian, 4h für ema, 1h für rsi (änderbar)
@@ -195,7 +247,12 @@ class DailyTrendStrategy:
             return (f"RSI {self.rsi_period} auf {self.timeframe}-Kerzen, long unter "
                     f"{self.rsi_low:g}, short über {self.rsi_high:g}")
         if self.rule == 'ema':
-            return f"EMA {self.ema_fast}/{self.ema_slow} auf {self.timeframe}-Kerzen, long/short"
+            text = f"EMA {self.ema_fast}/{self.ema_slow} auf {self.timeframe}-Kerzen, long/short"
+            if self.ema_band:
+                text += f", Puffer {self.ema_band:.1%}"
+            if self.trend_timeframe:
+                text += f", nur mit dem {self.trend_timeframe}-Trend"
+            return text
         if self.rule == 'donchian':
             return f"Donchian {self.entry_days}/{self.exit_days} Tage"
         return f"mindestens {self.min_votes} von 5 Regeln"
@@ -211,9 +268,19 @@ class DailyTrendStrategy:
         )
         if not rows:
             return None
+        if self.trend_timeframe:
+            # Größerer Zeitrahmen für den Filter; fehlt er, entscheidet evaluate() nicht
+            trend_rows = await self._exchange.fetch_ohlcv(
+                self.kraken_symbol(symbol), self.trend_timeframe, limit=DAILY_HISTORY
+            )
+            if trend_rows:
+                self.last_trend[symbol] = self.closed_candles(trend_rows, length=self.trend_length)
+            else:
+                self.last_trend.pop(symbol, None)
         return self.closed_candles(rows)
 
-    def closed_candles(self, rows, now: Optional[datetime] = None) -> pd.DataFrame:
+    def closed_candles(self, rows, now: Optional[datetime] = None,
+                       length: Optional[pd.Timedelta] = None) -> pd.DataFrame:
         """Rohdaten → DataFrame ohne die noch offene Kerze (nur auf abgeschlossenen entscheiden)."""
         df = pd.DataFrame(rows, columns=['ts', 'open', 'high', 'low', 'close', 'volume'])
         df = df.drop_duplicates(subset='ts', keep='last')
@@ -221,10 +288,11 @@ class DailyTrendStrategy:
         now = pd.Timestamp(now) if now is not None else pd.Timestamp.now(tz='UTC')
         if now.tzinfo is not None:
             now = now.tz_convert(None)   # Kraken-Zeitstempel sind UTC ohne Zone
-        df = df[df['date'] + self.candle_length <= now]
+        df = df[df['date'] + (length if length is not None else self.candle_length) <= now]
         return df.set_index('date')[['high', 'low', 'close']].astype(float)
 
-    def evaluate(self, symbol: str, daily: pd.DataFrame) -> Optional[TrendVote]:
+    def evaluate(self, symbol: str, daily: pd.DataFrame,
+                 trend: Optional[pd.DataFrame] = None) -> Optional[TrendVote]:
         if self.rule == 'donchian':
             need = self.entry_days * 3
         elif self.rule == 'ema':
@@ -254,7 +322,22 @@ class DailyTrendStrategy:
         if self.rule == 'ema':
             fast = close.ewm(span=self.ema_fast).mean()
             slow = close.ewm(span=self.ema_slow).mean()
-            direction = int(ema_direction(close, self.ema_fast, self.ema_slow).iloc[-1])
+            if self.ema_band:
+                series = ema_band_direction(close, self.ema_fast, self.ema_slow, self.ema_band)
+            else:
+                series = ema_direction(close, self.ema_fast, self.ema_slow)
+            direction = int(series.iloc[-1])
+            big = None
+            if self.trend_timeframe:
+                trend = trend if trend is not None else self.last_trend.get(symbol)
+                if trend is None or len(trend) <= self.ema_slow * 3:
+                    self.logger.warning(f"{symbol}: zu wenig {self.trend_timeframe}-Kerzen für den Trendfilter")
+                    return None
+                big = int(higher_tf_direction(
+                    ema_direction(trend['close'], self.ema_fast, self.ema_slow),
+                    self.trend_length, close.index[-1:], self.candle_length).iloc[-1])
+                if big != direction:
+                    direction = 0
             vote = TrendVote(
                 symbol=symbol,
                 votes=direction,
@@ -265,6 +348,7 @@ class DailyTrendStrategy:
                 direction=direction,
                 ema_fast=float(fast.iloc[-1]),
                 ema_slow=float(slow.iloc[-1]),
+                trend=big,
             )
             self.last_votes[symbol] = vote
             return vote
