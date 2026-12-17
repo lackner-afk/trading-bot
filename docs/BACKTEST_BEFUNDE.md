@@ -774,3 +774,77 @@ Paper-Experiment **Konter-1** (`config/snapback_15m.yaml`, `rule: snapback`, Con
 rechnet leicht anders als die Tabelle oben: Prüfung +15,8 % (DD −13 %, 19 Tr/Mon),
 Auswahl −1,1 % (DD −5 %, 9 Tr/Mon), brutto +51 % / +4,5 %. Die 5-%-Schwelle sähe
 nachträglich besser aus (+36 % / +2,4 %) — bewusst NICHT gewählt (Auswahl im Nachhinein).
+
+## Aktive Strategien (17.12.2026) — VOR dem Rechnen festgelegt
+
+Anlass (Nici, 17.12.2026): „Alles, was die Swing-Methoden gemacht haben, ist einen
+Short aufzumachen. Seit Wochen nur dieser eine Trade."
+
+**Nachgerechnet (Kraken-EUR-Kerzen, dieselben Funktionen wie live):** stimmt.
+Swing-1 ist seit dem 24.11. in BTC und ETH durchgehend short; SOL und XRP drehten
+einmal für zwei Tage auf long (01.–03.12., die vier Verlust-Trades von damals).
+Swing-3 hält seit dem Start am 04.12. vier Shorts und hat nie gewechselt. Die
+Richtung war richtig (24.11.–17.12.: BTC −23 %, ETH −11 %, SOL −18 %, XRP −16 %) —
+aber eine Regel, die „immer drin, Richtung = Trend" heißt, tut in einem
+durchgehenden Trend naturgemäß nichts. Das ist kein Fehler im Bot, sondern die Bauart.
+
+**Was „mehr handeln" bisher gekostet hat:** Jeder Versuch, dieselben vier Coins
+*öfter* zu handeln, verlor an der Gebühr (0,5 % hin und zurück; siehe „Swing-2",
+„Swing-Optimierung", „Daytrading"). Darum diesmal zwei andere Wege zu mehr Bewegung:
+
+1. **Breite statt Hektik:** mehr Coins mit derselben ruhigen Regel — mehr Trades,
+   ohne dass der einzelne Trade kleiner wird.
+2. **Rotation:** jede Woche die Stärksten gegen die Schwächsten tauschen — handelt
+   von der Bauart her regelmäßig, egal ob der Markt steigt oder fällt.
+3. dazu ein Versuch direkt am Ärgernis: **Gewinne mitnehmen** statt den Short liegen lassen.
+
+**Coins (12):** die bisherigen vier plus die acht nächstgrößten Stand 12/2023
+(ohne Stablecoins, Börsen-Token, umbenannte Coins), die es auf Kraken in EUR und
+bei Binance mit Historie ab 2020 gibt: BTC, ETH, SOL, XRP, ADA, DOGE, AVAX, TRX,
+DOT, LINK, LTC, BCH. Rangliste aus dem Gedächtnis, von hier nicht nachprüfbar.
+Ob Fusion alle zwölf führt, ist offen — der Feed streicht fehlende Paare beim Start.
+
+Kandidaten (feste Lehrbuch-Werte, keine Suche; alle werden berichtet):
+
+| | Regel | Coins | handelt |
+|---|---|---|---|
+| R1 | **Rotation:** montags 00:00 UTC nach 28-Tage-Rendite sortieren; die 2 stärksten long, die 2 schwächsten short, eine Woche halten | 12 | wöchentlich |
+| R2 | **Rotation mit Vorzeichen:** wie R1, aber long nur, wenn die eigene 28-Tage-Rendite > 0 ist, short nur wenn < 0 (sonst bleibt der Platz leer) | 12 | wöchentlich |
+| R3 | **Gegen-Rotation:** montags nach 7-Tage-Rendite; die 2 schwächsten long, die 2 stärksten short | 12 | wöchentlich |
+| B1 | **Ausbruch breit:** Donchian 20/10 auf Tageskerzen, long über dem 20-Tage-Hoch, short unter dem 20-Tage-Tief, raus am 10-Tage-Gegenkanal; höchstens 5 Positionen | 12 | bei Ausbrüchen |
+| B2 | **Swing-3 breit:** 4h EMA 20/50 mit 1-%-Puffer und Tagesfilter (unverändert), höchstens 5 Positionen | 12 | bei Trendwechseln |
+| G1 | **Swing-3 mit Gewinnmitnahme:** wie Swing-3; liegt der Schlusskurs 3 × ATR 14 (4h, vom Einstieg) im Gewinn → raus; Wiedereinstieg in Trendrichtung, sobald der Schlusskurs die 4h-EMA 20 wieder berührt | 4 | öfter im Trend |
+
+Vergleich im selben Simulator: Swing-1 (A0), Swing-3 (A7), Halten (4 und 12 Coins).
+Sind mehr Signale da als Plätze: die größte 28-Tage-Bewegung in Signalrichtung zuerst
+(B1), bei B2 der größte EMA-Abstand. Gehaltene Positionen werden nicht verdrängt.
+
+Nachbarn (nur zur Robustheit, nicht zur Auswahl): R1/R2 Rückblick 14 und 56 Tage,
+je 1 und je 3 Coins, Umschichten donnerstags; R3 Rückblick 3 und 14 Tage,
+donnerstags; B1 Kanal 10/5 und 55/20; B2 Puffer 0,5 % und 2 %; G1 2 und 4 × ATR.
+
+**Testaufbau** (`tools/backtest_aktiv.py`, neu): ein Depot statt Töpfe je Coin —
+jede Position 20 % des aktuellen Kapitals beim Einstieg, höchstens 5 Positionen
+(harte Grenze im RiskManager), Signal am Kerzenschluss, Ausführung zur nächsten
+Eröffnung, 0,25 % je Seite, Leihe 0,02 %/Tag für Shorts, Hebel 1. Binance-USDT-Kerzen
+(öffentlicher Datenspiegel `data-api.binance.vision`). Weil der Simulator anders
+bucht als `backtest_swing_opt.py` (dort ein Topf je Coin), weichen die Zahlen für
+Swing-1/-3 leicht von der Tabelle „Swing-Optimierung" ab.
+
+Zeiträume wie bisher: **Prüfung** 01.12.2023–30.11.2025, **Auswahl** 01.12.2025–heute.
+Dazu **Altdaten** 01.01.2021–30.11.2023 (Hoch 2021, Absturz 2022) — nur zur
+Einordnung: die Coin-Liste stammt von 12/2023, SOL/AVAX/DOGE sind dort im Nachhinein
+ausgewählt.
+
+**Kriterien (alle müssen erfüllt sein):**
+1. Prüfung UND Auswahl nach Kosten im Plus;
+2. in beiden Zeiträumen vor Swing-1 (A0);
+3. größter Einbruch in beiden nicht tiefer als bei Swing-3 (A7);
+4. mindestens drei Viertel der Nachbarn in beiden Zeiträumen im Plus;
+5. Altdaten nicht schlechter als −20 % (Warnsignal, s. o.).
+
+**Was danach passiert (auch vorab festgelegt):** Höchstens zwei neue Paper-Bots.
+Zuerst Kandidaten, die alle Kriterien erfüllen. Bleiben Plätze frei, rückt der
+Kandidat mit dem besten *schlechteren* der beiden Zeiträume nach (Prüfung/Auswahl) —
+dann ausdrücklich als Experiment beschriftet, wie Konter-1. Unter −20 % im
+schlechteren Zeitraum rückt niemand nach.
