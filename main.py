@@ -15,7 +15,7 @@ import logging
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 import yaml
 from dotenv import load_dotenv
@@ -909,6 +909,12 @@ class TradingBot:
         oder nicht, aus der letzten abgeschlossenen Tageskerze) mit den offenen
         Positionen ab. Abgleich statt einmal täglich handeln — so holt der Bot
         einen Einstieg nach, der wegen Cooldown, Pause oder Neustart ausfiel.
+
+        Je Durchgang erst alle Coins bewerten und schließen, was nicht mehr zum
+        Soll passt, DANN einsteigen — die höchste `TrendVote.priority` zuerst.
+        Sonst bekäme bei mehr Signalen als Plätzen (zwölf Coins, fünf Plätze)
+        immer die Coin oben in der Liste den Platz. Ohne Priorität (alle 0)
+        bleibt es bei der Reihenfolge der Paar-Liste.
         """
         cfg = self.config.get('strategies', {}).get('daily_trend', {})
         interval = float(cfg.get('check_interval_s', 900))
@@ -917,29 +923,80 @@ class TradingBot:
 
         while self.running:
             # list(): FusionFeed kann die geteilte Paar-Liste beim Start kürzen
-            for symbol in list(self._pairs):
-                # Ein Fehler bei einer Coin darf die übrigen nicht mitreißen —
-                # sonst startete der Supervisor den ganzen Loop mit Wartezeit neu.
+            symbols = list(self._pairs)
+            votes: Dict[str, object] = {}
+            if self.daily_trend.cross_sectional:
                 try:
-                    await self._daily_trend_step(symbol, logged)
+                    votes = await self._daily_trend_votes_all(symbols)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    self.logger.error(f"[TAGESTREND] Rangliste fehlgeschlagen: {e!r}")
+            else:
+                for symbol in symbols:
+                    # Ein Fehler bei einer Coin darf die übrigen nicht mitreißen —
+                    # sonst startete der Supervisor den ganzen Loop mit Wartezeit neu.
+                    try:
+                        vote = await self._daily_trend_vote(symbol)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as e:
+                        self.logger.error(f"[TAGESTREND] {symbol}: Abgleich fehlgeschlagen: {e!r}")
+                        continue
+                    if vote is not None:
+                        votes[symbol] = vote
+
+            pending = []
+            for symbol in symbols:
+                if symbol not in votes:
+                    continue
+                try:
+                    if await self._daily_trend_reconcile(symbol, votes[symbol], logged):
+                        pending.append(symbol)
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:
                     self.logger.error(f"[TAGESTREND] {symbol}: Abgleich fehlgeschlagen: {e!r}")
+            # sorted() ist stabil: gleiche Priorität → Reihenfolge der Paar-Liste
+            for symbol in sorted(pending, key=lambda sym: -votes[sym].priority):
+                try:
+                    await self._daily_trend_open(symbol, votes[symbol])
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    self.logger.error(f"[TAGESTREND] {symbol}: Einstieg fehlgeschlagen: {e!r}")
 
             await asyncio.sleep(interval)
 
-    async def _daily_trend_step(self, symbol: str, logged: Dict[str, tuple]):
-        """Ein Soll/Ist-Abgleich für eine Coin."""
+    async def _daily_trend_vote(self, symbol: str):
+        """Kerzen laden und bewerten; None = keine Entscheidung."""
         try:
             daily = await self.daily_trend.fetch_daily(symbol)
         except Exception as e:
             self._log_throttled(f"daily:{symbol}",
                                 f"[TAGESTREND] {symbol}: Tageskerzen nicht ladbar: {e!r}")
-            return
-        vote = self.daily_trend.evaluate(symbol, daily)
-        if vote is None:
-            return
+            return None
+        return self.daily_trend.evaluate(symbol, daily)
+
+    async def _daily_trend_votes_all(self, symbols: List[str]) -> Dict[str, object]:
+        """
+        Rotation: alle Coins laden und gemeinsam bewerten. Fehlt eine Coin, gibt es
+        KEINE Entscheidung (leeres Ergebnis) — eine Rangliste mit Lücke wäre eine
+        andere Rangliste, und der Bot schichtete wegen eines Abruf-Fehlers um.
+        """
+        frames = {}
+        for symbol in symbols:
+            try:
+                frames[symbol] = await self.daily_trend.fetch_daily(symbol)
+            except Exception as e:
+                self._log_throttled(f"daily:{symbol}",
+                                    f"[TAGESTREND] {symbol}: Tageskerzen nicht ladbar: {e!r} — "
+                                    f"keine Rangliste in diesem Durchgang")
+                return {}
+        return self.daily_trend.evaluate_all(frames)
+
+    async def _daily_trend_reconcile(self, symbol: str, vote, logged: Dict[str, tuple]) -> bool:
+        """Soll/Ist für eine Coin: schließt, was nicht mehr passt. True = Einstieg steht aus."""
         self._last_cycle_at = datetime.now()
 
         # Einmal je neuer Kerze ins Log — nicht alle 15 Minuten
@@ -949,42 +1006,54 @@ class TradingBot:
             fmt = '%d.%m.' if self.daily_trend.timeframe == '1d' else '%d.%m. %H:%M UTC'
             self.logger.info(f"[TAGESTREND] {symbol} Kerze {vote.candle_date:{fmt}}: {vote.describe()}")
 
-        # Preis erst NACH dem Laden der Kerzen holen: der Abruf dauert, und
-        # ein vorher gezogener Preis wäre bei der letzten Coin mehrere Abrufe alt.
-        price = self.crypto_feed.get_price(symbol, max_age_seconds=self._max_price_age)
-        if price is None:
-            return
-        position = self.portfolio.positions.get(symbol)
-
         # Soll: +1 long, -1 short, 0 draußen. Long-only-Regeln kennen nur +1/0;
         # die EMA-Regel wechselt direkt von long auf short (schließen, dann öffnen).
         target = vote.target
+        position = self.portfolio.positions.get(symbol)
         if position is not None and position.market_type == 'daily_trend':
             current = 1 if position.side == 'long' else -1
             if current == target:
-                return
+                return False
+            # Preis erst NACH dem Laden der Kerzen holen: der Abruf dauert, und
+            # ein vorher gezogener Preis wäre bei der letzten Coin mehrere Abrufe alt.
+            price = self.crypto_feed.get_price(symbol, max_age_seconds=self._max_price_age)
+            if price is None:
+                return False
             reason = ("Tagestrend gekippt" if target == 0 else "Richtung gewechselt")
             await self._close_position(symbol, price, f"{reason}: {vote.describe()}")
             position = self.portfolio.positions.get(symbol)
+        return target != 0 and position is None
 
-        if target != 0 and position is None:
-            # Nach dem Tageslimit schließt der Risk-Loop alles — nicht gleich wieder einsteigen
-            if self.portfolio.get_daily_drawdown() >= self.risk_manager.max_daily_drawdown:
-                self._log_throttled(f"daily-dd:{symbol}",
-                                    f"[TAGESTREND] {symbol}: Tageslimit erreicht — Einstieg morgen.")
-                return
-            signal = ScalperSignal(
-                signal_type=SignalType.LONG if target > 0 else SignalType.SHORT,
-                symbol=symbol,
-                price=price,
-                confidence=1.0 if vote.upper is not None or vote.direction is not None else vote.votes / 5,
-                reason=f"Tagestrend: {vote.describe()}",
-                # Kein TP/SL: raus geht es nur, wenn der Trend kippt
-                take_profit=0.0,
-                stop_loss=0.0,
-                suggested_leverage=1,
-            )
-            await self._execute_signal(signal, strategy_name='daily_trend')
+    async def _daily_trend_open(self, symbol: str, vote):
+        """Einstieg laut Soll (Risiko- und Börsenregeln prüft _execute_signal)."""
+        price = self.crypto_feed.get_price(symbol, max_age_seconds=self._max_price_age)
+        if price is None or symbol in self.portfolio.positions:
+            return
+        # Nach dem Tageslimit schließt der Risk-Loop alles — nicht gleich wieder einsteigen
+        if self.portfolio.get_daily_drawdown() >= self.risk_manager.max_daily_drawdown:
+            self._log_throttled(f"daily-dd:{symbol}",
+                                f"[TAGESTREND] {symbol}: Tageslimit erreicht — Einstieg morgen.")
+            return
+        signal = ScalperSignal(
+            signal_type=SignalType.LONG if vote.target > 0 else SignalType.SHORT,
+            symbol=symbol,
+            price=price,
+            confidence=1.0 if vote.upper is not None or vote.direction is not None else vote.votes / 5,
+            reason=f"Tagestrend: {vote.describe()}",
+            # Kein TP/SL: raus geht es nur, wenn der Trend kippt
+            take_profit=0.0,
+            stop_loss=0.0,
+            suggested_leverage=1,
+        )
+        await self._execute_signal(signal, strategy_name='daily_trend')
+
+    async def _daily_trend_step(self, symbol: str, logged: Dict[str, tuple]):
+        """Ein Soll/Ist-Abgleich für eine einzelne Coin (bewerten, schließen, einsteigen)."""
+        vote = await self._daily_trend_vote(symbol)
+        if vote is None:
+            return
+        if await self._daily_trend_reconcile(symbol, vote, logged):
+            await self._daily_trend_open(symbol, vote)
 
     async def _risk_check_loop(self):
         """Risk-Check Loop (alle 5 Minuten)"""

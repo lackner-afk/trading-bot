@@ -43,6 +43,16 @@ Backtest: docs/BACKTEST_BEFUNDE.md, „Daytrading" (Nachbar D2 4 % nur long, bes
 Kriterien NICHT — Paper-Experiment auf Nicis Wunsch). tools/backtest_day.py nutzt
 dieselbe Funktion.
 
+Sechste Regel (`rule: rotation`, Rotation-1, angelegt 17.12.2026, `config/rotation.yaml`):
+wöchentliche Rotation über mehrere Coins — montags 00:00 UTC nach `rot_lookback`-Tage-
+Rendite sortieren, die `rot_n` stärksten long, die schwächsten short (mit
+`rot_sign_filter` long nur bei eigener Rendite > 0, short nur < 0). Anders als alle
+anderen Regeln braucht sie ALLE Coins auf einmal: `evaluate_all()` statt `evaluate()`.
+Funktionen in strategies/rotation.py; Backtest: docs/BACKTEST_BEFUNDE.md, „Aktive
+Strategien" (R2 — besteht die Kriterien NICHT, Experiment). Breit-1
+(`config/ema_4h_wide.yaml`) ist Swing-3 auf zwölf Coins mit fünf Plätzen; sind mehr
+Signale da als Plätze, entscheidet `TrendVote.priority` (größter EMA-Abstand zuerst).
+
 Kurse: öffentliche Kraken-Kerzen in EUR (kein Key nötig). Fusion liefert
 die Ausführungspreise wie bei jeder anderen Strategie.
 """
@@ -216,6 +226,12 @@ class TrendVote:
     trend: Optional[int] = None
     # Nur snapback: Kursänderung über die letzte Stunde
     move_1h: Optional[float] = None
+    # Nur rotation: Rendite über den Rückblick am letzten Umschicht-Termin, Rang (1 = stärkste)
+    ret: Optional[float] = None
+    rank: Optional[int] = None
+    of: Optional[int] = None
+    # Reihenfolge, wenn mehr Signale da sind als freie Plätze (größer = zuerst)
+    priority: float = 0.0
 
     @property
     def target(self) -> int:
@@ -226,6 +242,9 @@ class TrendVote:
 
     def describe(self) -> str:
         """Einzeiler für Log und Dashboard."""
+        if self.rank is not None:
+            verdict = {1: 'long', -1: 'short', 0: 'draußen'}[self.direction]
+            return f"Rendite {self.ret:+.1%} · Rang {self.rank} von {self.of} → {verdict}"
         if self.move_1h is not None:
             verdict = {1: 'long', -1: 'short', 0: 'draußen'}[self.direction]
             price = f"{self.close:.2f}" if self.close >= 10 else f"{self.close:.4f}"
@@ -253,7 +272,7 @@ class DailyTrendStrategy:
         self.config = config or {}
         self.logger = logging.getLogger('DailyTrend')
         self.min_votes = int(self.config.get('min_votes', MIN_VOTES))
-        self.rule = self.config.get('rule', 'vote')       # vote | donchian | ema
+        self.rule = self.config.get('rule', 'vote')       # vote | donchian | ema | rsi | snapback | rotation
         self.entry_days = int(self.config.get('entry_days', 20))
         self.exit_days = int(self.config.get('exit_days', 10))
         self.ema_fast = int(self.config.get('ema_fast', 20))
@@ -269,7 +288,12 @@ class DailyTrendStrategy:
         self.snap_threshold = float(self.config.get('snap_threshold', 0.04))
         self.snap_hold_hours = float(self.config.get('snap_hold_hours', 6))
         self.snap_long_only = bool(self.config.get('snap_long_only', True))
-        if self.rule not in ('vote', 'donchian', 'ema', 'rsi', 'snapback'):
+        self.rot_lookback = int(self.config.get('rot_lookback', 28))
+        self.rot_n = int(self.config.get('rot_n', 2))
+        self.rot_sign_filter = bool(self.config.get('rot_sign_filter', False))
+        self.rot_reverse = bool(self.config.get('rot_reverse', False))
+        self.rot_weekday = int(self.config.get('rot_weekday', 6))   # 6 = Sonntagskerze, schließt Mo 00:00 UTC
+        if self.rule not in ('vote', 'donchian', 'ema', 'rsi', 'snapback', 'rotation'):
             raise ValueError(f"daily_trend.rule unbekannt: {self.rule}")
         # Kerzenlänge: Tageskerzen für vote/donchian, 4h für ema, 1h für rsi (änderbar)
         default_tf = {'ema': '4h', 'rsi': '1h', 'snapback': '15m'}.get(self.rule, '1d')
@@ -287,7 +311,21 @@ class DailyTrendStrategy:
         return symbol.replace('_', '/')
 
     @property
+    def cross_sectional(self) -> bool:
+        """True: die Regel vergleicht Coins untereinander und braucht alle auf einmal."""
+        return self.rule == 'rotation'
+
+    @property
     def label(self) -> str:
+        if self.rule == 'rotation':
+            day = ['dienstags', 'mittwochs', 'donnerstags', 'freitags', 'samstags', 'sonntags', 'montags'][self.rot_weekday]
+            sides = ('schwächste long, stärkste short' if self.rot_reverse
+                     else 'stärkste long, schwächste short')
+            text = (f"Rotation {day} nach {self.rot_lookback}-Tage-Rendite, "
+                    f"{self.rot_n} {sides}")
+            if self.rot_sign_filter:
+                text += ", long nur im Plus, short nur im Minus"
+            return text
         if self.rule == 'snapback':
             side = 'nur long' if self.snap_long_only else 'long/short'
             return (f"Gegenbewegung auf {self.timeframe}-Kerzen ab {self.snap_threshold:.0%} in 1 h, "
@@ -340,8 +378,57 @@ class DailyTrendStrategy:
         df = df[df['date'] + (length if length is not None else self.candle_length) <= now]
         return df.set_index('date')[['high', 'low', 'close']].astype(float)
 
+    def evaluate_all(self, frames: Dict[str, pd.DataFrame]) -> Dict[str, TrendVote]:
+        """
+        Rotation: Soll für alle Coins auf einmal. Leeres Ergebnis heißt „nicht
+        entscheiden" (Positionen bleiben, wie sie sind) — etwa wenn einer Coin die
+        letzte Tageskerze noch fehlt: eine Rangliste mit Lücke wäre eine andere Rangliste.
+        """
+        # Erst hier laden: die Backtest-Werkzeuge holen diese Datei einzeln (ohne Paket)
+        from strategies.rotation import rotation_targets
+        need = self.rot_lookback + 8        # Rückblick plus eine volle Woche bis zum ersten Termin
+        usable = {s: d for s, d in frames.items() if d is not None and len(d) > need}
+        if len(usable) < 2 * self.rot_n:
+            self.logger.warning(f"Rotation: nur {len(usable)} Coins mit genug Tageskerzen — keine Entscheidung")
+            return {}
+        last = {d.index[-1] for d in usable.values()}
+        if len(last) != 1:
+            self.logger.warning("Rotation: letzte Tageskerze fehlt bei einem Teil der Coins — keine Entscheidung")
+            return {}
+        close = pd.DataFrame({s: d['close'] for s, d in usable.items()})
+        targets = rotation_targets(close, self.rot_lookback, self.rot_n, reverse=self.rot_reverse,
+                                   sign_filter=self.rot_sign_filter, weekday=self.rot_weekday)
+        dates = close.index[close.index.weekday == self.rot_weekday]
+        if len(dates) == 0:
+            return {}
+        ret = (close / close.shift(self.rot_lookback) - 1).loc[dates[-1]]
+        if ret.isna().any():
+            self.logger.warning("Rotation: Lücke in den Tageskerzen am Umschicht-Termin — keine Entscheidung")
+            return {}
+        ranks = ret.rank(ascending=False, method='first').astype(int)
+        votes = {}
+        for symbol in usable:
+            direction = int(targets[symbol].iloc[-1])
+            votes[symbol] = TrendVote(
+                symbol=symbol,
+                votes=direction,
+                hold=direction > 0,
+                candle_date=close.index[-1].to_pydatetime(),
+                close=float(close[symbol].iloc[-1]),
+                rules={'rotation': direction > 0},
+                direction=direction,
+                ret=float(ret[symbol]),
+                rank=int(ranks[symbol]),
+                of=len(usable),
+                priority=abs(float(ret[symbol])),
+            )
+        self.last_votes = dict(votes)
+        return votes
+
     def evaluate(self, symbol: str, daily: pd.DataFrame,
                  trend: Optional[pd.DataFrame] = None) -> Optional[TrendVote]:
+        if self.rule == 'rotation':
+            raise ValueError("rule: rotation braucht alle Coins — evaluate_all() benutzen")
         if self.rule == 'donchian':
             need = self.entry_days * 3
         elif self.rule == 'ema':
@@ -415,6 +502,7 @@ class DailyTrendStrategy:
                 ema_fast=float(fast.iloc[-1]),
                 ema_slow=float(slow.iloc[-1]),
                 trend=big,
+                priority=abs(float(fast.iloc[-1] / slow.iloc[-1] - 1)),
             )
             self.last_votes[symbol] = vote
             return vote

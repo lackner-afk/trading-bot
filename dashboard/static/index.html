@@ -513,10 +513,12 @@
         const price = c.price ? ` <span class="label">${num2.format(c.price)} €</span>` : '';
         return `<div class="sig">
           <div class="sig-top"><span>${esc(c.coin)}${price}</span>
-            <span class="v">${sig.kind === 'rsi'
+            <span class="v">${sig.kind === 'rotation'
+              ? `${c.direction > 0 ? 'Long' : c.direction < 0 ? 'Short' : 'draußen'} <span class="gap">${c.ret >= 0 ? '+' : '−'}${pct(Math.abs(c.ret ?? 0))}</span>`
+              : sig.kind === 'rsi'
               ? `${c.direction > 0 ? 'Long' : c.direction < 0 ? 'Short' : 'draußen'} <span class="gap">RSI ${Math.round(c.rsi ?? 0)}</span>`
               : sig.kind === 'ema'
-              ? `${c.direction > 0 ? 'Long' : 'Short'} <span class="gap">${c.spread >= 0 ? '+' : '−'}${pct(Math.abs(c.spread))}</span>`
+              ? `${c.direction > 0 ? 'Long' : c.direction < 0 ? 'Short' : 'draußen'} <span class="gap">${c.spread >= 0 ? '+' : '−'}${pct(Math.abs(c.spread))}</span>`
               : sig.kind === 'daily_trend'
               ? `${Math.round(c.score * 5)}/5`
               : sig.kind === 'donchian'
@@ -531,7 +533,9 @@
     }
     const feed = sig.feed === 'FusionFeed' ? 'Bitpanda Fusion' : sig.feed === 'KrakenFeed' ? 'Kraken' : sig.feed;
     const beat = sig.last_cycle ? `letzter Durchgang vor ${ago(sig.last_cycle, nowIso)}` : 'noch kein Durchgang';
-    $('signals-foot').textContent = sig.kind === 'rsi'
+    $('signals-foot').textContent = sig.kind === 'rotation'
+      ? `Balken = Platz in der Rangliste nach ${sig.rot_lookback}-Tage-Rendite (rechts stark, links schwach) · montags 00:00 UTC: ${sig.rot_n} stärkste long, ${sig.rot_n} schwächste short${sig.rot_sign_filter ? ', long nur im Plus, short nur im Minus' : ''} (nur simuliert) · Kurse ${feed} · ${beat}`
+      : sig.kind === 'rsi'
       ? `Balken = RSI ${sig.rsi_period} auf ${sig.timeframe}-Kerzen, Strich = ${sig.rsi_high} · über ${sig.rsi_high} short, unter ${sig.rsi_low} long, dazwischen Richtung halten (nur simuliert) · Kurse ${feed} · ${beat}`
       : sig.kind === 'ema'
       ? `Balken = Abstand EMA ${sig.ema_fast} zu EMA ${sig.ema_slow} auf ${sig.timeframe}-Kerzen · rechts vom Strich long, links short (nur simuliert) · Kurse ${feed} · ${beat}`

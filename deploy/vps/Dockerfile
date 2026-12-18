@@ -18,6 +18,8 @@ COPY config/daily_trend.yaml config/daily_trend.yaml
 COPY config/ema_4h.yaml config/ema_4h.yaml
 COPY config/ema_4h_filter.yaml config/ema_4h_filter.yaml
 COPY config/snapback_15m.yaml config/snapback_15m.yaml
+COPY config/ema_4h_wide.yaml config/ema_4h_wide.yaml
+COPY config/rotation.yaml config/rotation.yaml
 COPY core core
 COPY data data
 COPY strategies strategies

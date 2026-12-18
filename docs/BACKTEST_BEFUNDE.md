@@ -848,3 +848,94 @@ Zuerst Kandidaten, die alle Kriterien erfüllen. Bleiben Plätze frei, rückt de
 Kandidat mit dem besten *schlechteren* der beiden Zeiträume nach (Prüfung/Auswahl) —
 dann ausdrücklich als Experiment beschriftet, wie Konter-1. Unter −20 % im
 schlechteren Zeitraum rückt niemand nach.
+
+### Ergebnis (18.12.2026, `tools/backtest_aktiv.py`)
+
+Rendite / größter Einbruch / Eröffnungen pro Monat, 0,25 % je Seite, Leihe 0,02 %/Tag:
+
+| | Altdaten 01/21–11/23 | Prüfung 12/23–11/25 | Auswahl 12/25–12/26 | seit 24.11. |
+|---|---|---|---|---|
+| A0 Swing-1 | +392 % / −42 % / 12,8 | +17,5 % / −42 % / 13,9 | −7,4 % / −32 % / 13,9 | +11,0 % |
+| **A7 Swing-3** | +289 % / −62 % / 4,5 | **+15,7 %** / −46 % / 4,7 | **+22,4 %** / −23 % / 3,9 | **+15,2 %** |
+| R1 Rotation 28 T | +54 % / −38 % / 7,1 | −29,9 % / −46 % / 8,0 | −30,8 % / −41 % / 7,5 | +2,0 % |
+| R2 Rotation mit Vorzeichen | +106 % / −42 % / 6,2 | +18,8 % / −33 % / 6,6 | −16,2 % / −35 % / 6,2 | +7,6 % |
+| R3 Gegen-Rotation 7 T | −85 % / −92 % / 14,2 | −54,9 % / −56 % / 14,2 | +12,2 % / −11 % / 13,8 | +3,6 % |
+| B1 Ausbruch breit | +367 % / −62 % / 5,4 | −18,4 % / −58 % / 5,6 | +21,7 % / −29 % / 5,1 | +18,5 % |
+| B2 Swing-3 breit | +1116 % / −53 % / 6,8 | +3,9 % / −44 % / 8,1 | +27,0 % / −20 % / 6,1 | +5,5 % |
+| G1 Swing-3 + Gewinnmitnahme | −16 % / −68 % / 8,9 | −39,2 % / −60 % / 9,4 | −10,1 % / −29 % / 7,4 | +10,4 % |
+| Halten 4 Coins | +841 % / −94 % | +115 % / −44 % | −46 % / −49 % | −18,5 % |
+| Halten 12 Coins | +557 % / −89 % | +74 % / −52 % | −56 % / −60 % | −18,4 % |
+
+Nachbarn (Prüfung / Auswahl): R1 14 T −37 / −36, 56 T +3 / −4, 1 gegen 1 −23 / −25,
+3 gegen 3 +16 / −23, donnerstags **+62** / −31. R2 14 T −15 / −20, 56 T +21 / +1,
+1 gegen 1 +19 / −18, 3 gegen 3 +66 / −8, donnerstags **+115** / −6. R3 3 T −12 / −19,
+14 T −33 / +9, donnerstags −82 / −6. B1 10/5 −34 / +19, 55/20 +11 / +7.
+B2 Puffer 0,5 % −5 / +35, 2 % +1 / +65. G1 2 ATR −43 / −7, 4 ATR −36 / −9.
+
+Ohne Gebühr und Leihe (Prüfung / Auswahl): Swing-1 +75 / +14, Swing-3 +34 / +32,
+R1 −10 / −22, R2 +46 / −7, R3 −32 / +37, B1 −6 / +34, B2 +29 / +42, G1 −21 / +1.
+Mit 0,05 %/Tag Leihe: Swing-1 +8 / −12, Swing-3 +10 / +17, R2 +11 / −19, B1 −33 / +10,
+B2 −4 / +20 — die Urteile bleiben, B2 rutscht in der Prüfung wieder unter null.
+
+**Simulator nach dem ersten Lauf an den Bot angeglichen (offen gelegt):** Der erste
+Lauf zog die Einstiegsgebühr sofort vom Guthaben ab; nach vier Positionen zu je 20 %
+passte die fünfte dann nie hinein. Der Bot bucht die Einstiegsgebühr erst beim
+Schließen (`core/portfolio.py`) und eröffnete im Probelauf am 18.12. alle fünf. Mit
+der Buchung wie im Bot ändern sich nur die Regeln mit fünf Plätzen: B2 −1,1 % → +3,9 %
+(Prüfung), +26,8 % → +27,0 % (Auswahl); B1 −34,1 % → −18,4 %, +24,4 % → +21,7 %.
+Dass ein einziger Platz B1 um 16 Punkte verschiebt, zeigt, wie wacklig diese Zahl ist.
+An den Regeln, den Kriterien und der Auswahl unten ändert die Korrektur nichts.
+
+**Gegen die Kriterien: kein Kandidat besteht.**
+- **Der beste Bot im Feld ist Swing-3 — der, über den die Beschwerde ging.** Mit B2
+  die einzige Regel, die in Prüfung und Auswahl im Plus liegt, und dort die deutlich
+  bessere; seit dem 24.11. hätte sie +15 % gemacht (Backtest — der Bot selbst läuft erst
+  seit 04.12.), Halten −18,5 %. Der eine Short *war* der richtige Trade.
+- **Gewinne mitnehmen (G1) ist die schlechteste Idee im Feld** — sogar ohne Gebühr
+  (−21 % gegen +34 % in der Prüfung). Der Wiedereinstieg kommt zu spät oder gar nicht;
+  die wenigen großen Trends, von denen ein Trendfolger lebt, werden abgeschnitten.
+- **Rotation ist überwiegend Zufall.** Dieselbe Regel donnerstags statt montags:
+  +62 % statt −30 % (R1), +115 % statt +19 % (R2) in der Prüfung. In den letzten zwölf
+  Monaten sind 11 von 12 Rotations-Fassungen (R1, R2 und ihre Nachbarn) im Minus.
+  Die Gegen-Rotation (R3) verliert in zwei von drei Zeiträumen mehr als die Hälfte.
+- **Breite hilft nur ein bisschen.** B2 (Swing-3 auf 12 Coins) macht 50–75 % mehr
+  Trades und ist in Auswahl und Altdaten vor Swing-3; in der Prüfung bleibt nach Kosten
+  fast nichts übrig (+4 %, Nachbarn −5 % und +1 %) — die Altcoins sägten 2024/25 stärker.
+  Erfüllt Kriterium 1, 3 und 5; verfehlt 2 (in der Prüfung hinter Swing-1) und 4 (nur
+  einer von zwei Nachbarn in beiden Zeiträumen im Plus).
+- B1 (Donchian breit) ist seit 24.11. etwas besser als Swing-3, verlor aber in der Prüfung.
+
+**Nachrücker nach der festgelegten Regel** (bester schlechterer Zeitraum, Grenze −20 %):
+B2 (+3,9 %), dann R2 (−16,2 %). B1 −18,4 % wäre der Dritte; R1 −30,8 %, G1 −39,2 %,
+R3 −54,9 % fallen raus.
+
+**Nebenbefund — das alte Werkzeug rechnete die Swing-Bots zu schlecht.**
+`backtest_swing_opt.py` führt je Coin einen eigenen Topf, der bei jedem Trade voll
+reinvestiert wird; der Bot eröffnet dagegen jede Position mit 20 % des *Gesamt*kapitals.
+Nachgebaut: altes Werkzeug Swing-1 Prüfung −31,0 % (stimmt mit der Tabelle „Swing-
+Optimierung"), dieselben Signale je Trade mit fester Größe +45,6 % (341 Trades, long
++93 %, short −47 %), im Depot-Simulator +17,5 %. Der Simulator ist gegen die
+Trade-für-Trade-Rechnung geprüft (feste Größe: +47,0 %). Folgen:
+- „Alle Swing-Regeln verlieren in der Prüfung" (04.12.) gilt so nicht: Swing-1 und
+  Swing-3 liegen dort im Plus — aber weit hinter Halten (+115 %).
+- Die Abschaltung von Swing-2 bleibt richtig: im Depot-Simulator −84 % in der Prüfung.
+- Die Reihenfolge der Varianten vom 04.12. ist nicht neu gerechnet; long-only-Zahlen
+  (Konter-1, Tagestrend) sind nicht betroffen.
+
+**Umsetzung (18.12.2026, noch nicht ausgerollt):** zwei neue Paper-Bots mit je 1000 €,
+beide ausdrücklich Experimente, die ihre Kriterien NICHT bestehen:
+- **Breit-1** (`config/ema_4h_wide.yaml`, Container `trading-breit`, 127.0.0.1:3406):
+  B2 — Swing-3-Regel auf zwölf Coins, fünf Plätze, größter EMA-Abstand zuerst.
+- **Rotation-1** (`config/rotation.yaml`, `rule: rotation`, Container `trading-rotation`,
+  127.0.0.1:3407): R2 — handelt jede Woche, Erwartung nach den Zahlen eher null bis negativ.
+
+Swing-1 und Swing-3 laufen unverändert weiter. Der Abgleich im Bot schließt jetzt je
+Durchgang erst alles, was nicht mehr zum Soll passt, und vergibt freie Plätze dann nach
+Priorität (`TrendVote.priority`); für die bestehenden Bots ändert das nichts an den Signalen.
+
+Probelauf mit echten Kraken-Kursen (18.12., lokal, je ~2 Minuten): Rotation-1 eröffnete
+BTC und DOT short (keine Coin im Plus → keine Longs), Breit-1 fünf Shorts (BTC, DOGE,
+SOL, XRP, ETH) von zehn Short-Signalen. Auch die neuen Bots starten also nur mit Shorts —
+in einem Markt, in dem alle zwölf Coins zum Umschicht-Termin 14.12. über 28 Tage 7–26 %
+verloren hatten, ist jede richtungsfolgende Regel short. Live rechnen beide mit denselben
+Funktionen wie der Backtest (`strategies/rotation.py`, `ema_band_direction`).

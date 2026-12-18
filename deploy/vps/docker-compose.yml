@@ -20,7 +20,7 @@ services:
       TZ: Europe/Vienna
       DASHBOARD_HOST: 0.0.0.0
       # Umschalter auf bot.silvertoast.at: der Trend-Bot über das interne Netz
-      DASHBOARD_PEERS: "trend|Trend-1|http://trend:8080,swing|Swing-1|http://swing:8080,swing3|Swing-3|http://swing3:8080,konter|Konter-1|http://konter:8080"
+      DASHBOARD_PEERS: "trend|Trend-1|http://trend:8080,swing|Swing-1|http://swing:8080,swing3|Swing-3|http://swing3:8080,konter|Konter-1|http://konter:8080,breit|Breit-1|http://breit:8080,rotation|Rotation-1|http://rotation:8080"
     volumes:
       - state:/state
     # Nur lokal: nach außen geht es ausschließlich über nginx mit TLS.
@@ -133,6 +133,48 @@ services:
     mem_limit: 512m
     logging: *logging
 
+  # Breit-1: Swing-3-Regel auf zwölf Coins, höchstens fünf Positionen (nur
+  # simuliert long/short). Overlay config/ema_4h_wide.yaml, eigene Datenbank.
+  breit:
+    image: trading-bot:latest
+    container_name: trading-breit
+    restart: unless-stopped
+    env_file:
+      - ../../config/secrets.env
+      - ../../config/dashboard.env
+    environment:
+      TZ: Europe/Vienna
+      DASHBOARD_HOST: 0.0.0.0
+      BOT_CONFIG_OVERLAY: config/ema_4h_wide.yaml
+    volumes:
+      - breit_state:/state
+    ports:
+      - "127.0.0.1:3406:8080"
+    depends_on: [bot]
+    mem_limit: 512m
+    logging: *logging
+
+  # Rotation-1: wöchentliche Rotation über zwölf Coins, 2 stärkste long, 2
+  # schwächste short (nur simuliert). Overlay config/rotation.yaml, eigene Datenbank.
+  rotation:
+    image: trading-bot:latest
+    container_name: trading-rotation
+    restart: unless-stopped
+    env_file:
+      - ../../config/secrets.env
+      - ../../config/dashboard.env
+    environment:
+      TZ: Europe/Vienna
+      DASHBOARD_HOST: 0.0.0.0
+      BOT_CONFIG_OVERLAY: config/rotation.yaml
+    volumes:
+      - rotation_state:/state
+    ports:
+      - "127.0.0.1:3407:8080"
+    depends_on: [bot]
+    mem_limit: 512m
+    logging: *logging
+
 volumes:
   state:
   trend_state:
@@ -140,3 +182,5 @@ volumes:
   swing2_state:   # Swing-2 abgeschaltet, Daten bleiben
   swing3_state:
   konter_state:
+  breit_state:
+  rotation_state:

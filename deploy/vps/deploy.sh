@@ -15,7 +15,7 @@ APP_DIR="/home/deploy/trading-bot"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
 echo "==> Prüfen …"
-python3 -c "import ast; [ast.parse(open(f).read(), f) for f in ['$ROOT/main.py', '$ROOT/dashboard/server.py', '$ROOT/tools/data_recorder.py', '$ROOT/strategies/daily_trend.py']]"
+python3 -c "import ast; [ast.parse(open(f).read(), f) for f in ['$ROOT/main.py', '$ROOT/dashboard/server.py', '$ROOT/tools/data_recorder.py', '$ROOT/strategies/daily_trend.py', '$ROOT/strategies/rotation.py']]"
 grep -q "^  mode: paper" "$ROOT/config/settings.yaml" || { echo "FEHLER: settings.yaml steht nicht auf mode: paper — Abbruch."; exit 1; }
 
 echo "==> Dateien übertragen …"
@@ -50,8 +50,10 @@ for i in $(seq 1 30); do
      && curl -fsS --max-time 3 http://127.0.0.1:3401/health > /dev/null \
      && curl -fsS --max-time 3 http://127.0.0.1:3402/health > /dev/null \
      && curl -fsS --max-time 3 http://127.0.0.1:3404/health > /dev/null \
-     && curl -fsS --max-time 3 http://127.0.0.1:3405/health > /dev/null; then
-    echo "==> Dashboards antworten auf 127.0.0.1:3400 (Panda-9, Donchian), :3401 (Trend-1, Mehrheitsregel), :3402 (Swing-1, EMA long/short), :3404 (Swing-3, EMA mit Puffer + Tagesfilter) und :3405 (Konter-1, Gegenbewegung 15m)"
+     && curl -fsS --max-time 3 http://127.0.0.1:3405/health > /dev/null \
+     && curl -fsS --max-time 3 http://127.0.0.1:3406/health > /dev/null \
+     && curl -fsS --max-time 3 http://127.0.0.1:3407/health > /dev/null; then
+    echo "==> Dashboards antworten auf 127.0.0.1:3400 (Panda-9, Donchian), :3401 (Trend-1, Mehrheitsregel), :3402 (Swing-1, EMA long/short), :3404 (Swing-3, EMA mit Puffer + Tagesfilter), :3405 (Konter-1, Gegenbewegung 15m), :3406 (Breit-1, Swing-3-Regel auf 12 Coins) und :3407 (Rotation-1, wöchentliche Rotation)"
     docker compose ps --format 'table {{.Name}}\t{{.Status}}'
     exit 0
   fi

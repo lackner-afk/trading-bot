@@ -1,0 +1,58 @@
+# Overlay für den Paper-Bot Rotation-1 (angelegt 17.12.2026, läuft ab dem nächsten Deploy): wöchentliche Rotation
+# über zwölf Coins. Montags 00:00 UTC werden sie nach ihrer 28-Tage-Rendite
+# sortiert: die 2 stärksten long, die 2 schwächsten short, eine Woche halten.
+# Long nur, wenn die eigene Rendite im Plus ist, short nur im Minus — sonst
+# bleibt der Platz leer. Handelt von der Bauart her jede Woche, egal ob der
+# Markt steigt oder fällt.
+# Wird über settings.yaml gelegt (BOT_CONFIG_OVERLAY=config/rotation.yaml).
+#
+# ACHTUNG: Bitpanda Fusion ist Spot-only und kann nicht shorten. Dieser Bot TUT
+# NUR SO (Paper). Leihkosten für Shorts sind nicht eingerechnet.
+#
+# Backtest (17.12.2026, vorab festgelegt, alle Kandidaten berichtet):
+# docs/BACKTEST_BEFUNDE.md, „Aktive Strategien", Kandidat R2. Prüfung
+# 12/2023–11/2025 +18,8 %, letzte 12 Monate −16,2 %, ~6 Eröffnungen im Monat.
+# Besteht die Kriterien NICHT, und das Ergebnis hängt stark vom Wochentag ab
+# (donnerstags statt montags: +115 % / −6 %) — also viel Zufall. Experiment
+# zum Zuschauen wie Konter-1, kein Kandidat für echtes Geld.
+#
+# Führt Fusion eine der Coins nicht, streicht der Feed sie beim Start (bot.log).
+
+general:
+  start_capital: 1000
+
+exchange_rules:
+  spot_only: false          # nur Paper: Shorts zulassen (Hebel bleibt 1, risk.max_leverage)
+
+strategies:
+  momentum:
+    pairs:                  # gilt für alle Strategien dieses Bots
+      - BTC_EUR
+      - ETH_EUR
+      - SOL_EUR
+      - XRP_EUR
+      - ADA_EUR
+      - DOGE_EUR
+      - AVAX_EUR
+      - TRX_EUR
+      - DOT_EUR
+      - LINK_EUR
+      - LTC_EUR
+      - BCH_EUR
+  confluence:
+    enabled: false
+  daily_trend:
+    enabled: true
+    rule: rotation
+    timeframe: 1d
+    rot_lookback: 28          # Tage Rückblick für die Rangliste
+    rot_n: 2                  # je 2 long und 2 short
+    rot_sign_filter: true     # long nur im Plus, short nur im Minus
+    rot_weekday: 6            # Sonntagskerze = Umschichten Montag 00:00 UTC
+    check_interval_s: 900     # Abgleich alle 15 Minuten, neue Rangliste einmal pro Woche
+
+risk:
+  max_concurrent_positions: 4   # 2 long + 2 short, je 20 %
+
+dashboard:
+  bot_name: Rotation-1

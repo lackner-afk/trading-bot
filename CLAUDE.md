@@ -26,6 +26,9 @@ pip install -r requirements-dev.txt && python -m pytest tests
 # Daily-trend backtest and its robustness check (random baseline, walk-forward)
 POSITION_FRACTION=0.2 MAX_POSITIONS=2 python tools/backtest_daily.py
 POSITION_FRACTION=0.2 MAX_POSITIONS=2 python tools/robustness_daily.py
+
+# Rotation / breadth / take-profit candidates in one portfolio (12 coins, long/short)
+NEIGHBOURS=1 KLINE_CACHE=/tmp/klines python tools/backtest_aktiv.py
 ```
 
 > **Status 04.12.2026:** the only strategy that trades is `daily_trend` — four paper bots, all
@@ -36,7 +39,12 @@ POSITION_FRACTION=0.2 MAX_POSITIONS=2 python tools/robustness_daily.py
 > EMA 20/50 filter (flat when the daily trend disagrees), overlay `config/ema_4h_filter.yaml`.
 > Since 04.12.2026 also Konter-1 (snapback on 15m candles, long only, real spot rules, overlay
 > `config/snapback_15m.yaml`) — a paper experiment that does NOT pass its backtest criteria.
-> Only Swing-1/-3 have `spot_only: false`. Momentum, scalper, ML and confluence are all
+> Prepared 18.12.2026, running from the next deploy: Breit-1 (Swing-3's rule on 12 coins, 5 slots,
+> overlay `config/ema_4h_wide.yaml`) and Rotation-1 (weekly rotation, 2 strongest long / 2 weakest
+> short of 12 coins, overlay `config/rotation.yaml`) — both paper experiments that do NOT pass their
+> backtest criteria (`docs/BACKTEST_BEFUNDE.md`, "Aktive Strategien"). In that test the best rule
+> in the field was Swing-3 itself; taking profits early was the worst.
+> Only Swing-1/-3, Breit-1 and Rotation-1 have `spot_only: false`. Momentum, scalper, ML and confluence are all
 > `enabled: false`. Measured evidence and its limits: `docs/BACKTEST_BEFUNDE.md`,
 > section "Unabhängige Prüfung (17.11.2026)".
 
@@ -180,8 +188,19 @@ All feeds compute these on candle data:
   close fell ≥ `snap_threshold` (4 %) versus one hour earlier (only on crossing the threshold), out at +threshold/2
   from the entry candle's close or after `snap_hold_hours` (6 h). `snap_long_only: true`, spot rules.
   Same function in `tools/backtest_day.py`
-- `TrendVote.target` (+1/−1/0) drives `_daily_trend_step`; the open candle is dropped in `closed_candles()`
-- No TP/SL; 1x. Same functions are used by `tools/backtest_daily.py` and `tools/backtest_longshort.py`
+- `rule: rotation` (Rotation-1, `config/rotation.yaml`): cross-sectional — `evaluate_all()` instead of `evaluate()`.
+  Ranks all pairs by `rot_lookback`-day return at the close of the Sunday candle (Monday 00:00 UTC), `rot_n`
+  strongest long, weakest short, `rot_sign_filter` leaves a slot empty when the coin's own return has the wrong
+  sign. No decision (positions stay) if any coin's candles are missing. Functions in `strategies/rotation.py`
+- Breit-1 (`config/ema_4h_wide.yaml`): Swing-3's rule, but `strategies.momentum.pairs` lists 12 coins and
+  `max_concurrent_positions: 5`
+- `TrendVote.target` (+1/−1/0) drives `_daily_trend_loop`: per cycle it evaluates all coins, closes what no longer
+  matches, then opens — highest `TrendVote.priority` first (EMA gap / |return|; all 0 = order of the pair list);
+  held positions are never displaced. `_daily_trend_step` does the same for a single coin.
+  The open candle is dropped in `closed_candles()`
+- No TP/SL; 1x. Same functions are used by `tools/backtest_daily.py`, `tools/backtest_longshort.py` and
+  `tools/backtest_aktiv.py` (one portfolio, 20 % of equity per entry like the bot — the older per-coin-pot
+  tools understate long/short rules, see "Aktive Strategien", "Nebenbefund")
 - Below ~150 € the 30 € minimum order exceeds the 20 % position limit (only via `allow_min_order_exception`, logged as `[RISIKO]`)
 
 ### Momentum (strategies/momentum.py) — DISABLED
@@ -376,7 +395,8 @@ Exchange-side safety net, independent of `core/risk_manager.py`:
 
 - `./deploy/vps/deploy.sh` rsyncs to `deploy@91.98.234.212:/home/deploy/trading-bot` and runs `docker compose up -d --build --remove-orphans`
 - Containers: `trading-bot` (Panda-9, dashboard on 127.0.0.1:3400, `DASHBOARD_HOST=0.0.0.0` inside), `trading-trend` (Trend-1, :3401),
-  `trading-swing` (Swing-1, :3402), `trading-swing3` (Swing-3, :3404), `trading-konter` (Konter-1, :3405) and `trading-recorder`
+  `trading-swing` (Swing-1, :3402), `trading-swing3` (Swing-3, :3404), `trading-konter` (Konter-1, :3405),
+  `trading-breit` (Breit-1, :3406), `trading-rotation` (Rotation-1, :3407) and `trading-recorder`
   (Swing-2's volume `swing2_state` is kept as a backup); each bot has its own `/state` volume (`BOT_STATE_DIR`);
   the Panda-9 dashboard switches to the others via `DASHBOARD_PEERS`
 - nginx + Let's Encrypt in front: https://bot.silvertoast.at

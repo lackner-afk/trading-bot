@@ -1,0 +1,58 @@
+# Overlay für den Paper-Bot Breit-1 (angelegt 17.12.2026, läuft ab dem nächsten Deploy): dieselbe Regel wie Swing-3
+# (EMA 20/50 auf 4h-Kerzen, 1-%-Puffer, nur mit dem Tages-EMA-Trend) — aber auf
+# zwölf Coins statt vier, höchstens fünf Positionen. Mehr Trades durch Breite,
+# nicht durch schnellere Signale: jeder Versuch, die vier Coins öfter zu handeln,
+# verlor an der Gebühr. Sind mehr Signale da als Plätze, bekommt der größte
+# EMA-Abstand den Platz; gehaltene Positionen werden nicht verdrängt.
+# Wird über settings.yaml gelegt (BOT_CONFIG_OVERLAY=config/ema_4h_wide.yaml).
+#
+# ACHTUNG: Bitpanda Fusion ist Spot-only und kann nicht shorten. Dieser Bot TUT
+# NUR SO (Paper). Leihkosten für Shorts sind nicht eingerechnet.
+#
+# Backtest (17.12.2026, vorab festgelegt, alle Kandidaten berichtet):
+# docs/BACKTEST_BEFUNDE.md, „Aktive Strategien", Kandidat B2. Prüfung
+# 12/2023–11/2025 +3,9 % (Swing-3 +15,7 %), letzte 12 Monate +27,0 % (Swing-3
+# +22,4 %), 6–8 Eröffnungen im Monat (Swing-3: 4–5). Besteht die Kriterien NICHT
+# (in der Prüfung hinter Swing-1, Nachbarwerte um null) — Experiment unter echten
+# Kursen, kein Ersatz für Swing-3.
+#
+# Führt Fusion eine der Coins nicht, streicht der Feed sie beim Start (bot.log).
+
+general:
+  start_capital: 1000
+
+exchange_rules:
+  spot_only: false          # nur Paper: Shorts zulassen (Hebel bleibt 1, risk.max_leverage)
+
+strategies:
+  momentum:
+    pairs:                  # gilt für alle Strategien dieses Bots
+      - BTC_EUR
+      - ETH_EUR
+      - SOL_EUR
+      - XRP_EUR
+      - ADA_EUR
+      - DOGE_EUR
+      - AVAX_EUR
+      - TRX_EUR
+      - DOT_EUR
+      - LINK_EUR
+      - LTC_EUR
+      - BCH_EUR
+  confluence:
+    enabled: false
+  daily_trend:
+    enabled: true
+    rule: ema
+    timeframe: 4h
+    ema_fast: 20
+    ema_slow: 50
+    ema_band: 0.01
+    trend_timeframe: 1d
+    check_interval_s: 900     # Abgleich alle 15 Minuten, neue Kerze alle 4 Stunden
+
+risk:
+  max_concurrent_positions: 5   # harte Obergrenze des RiskManagers, je 20 %
+
+dashboard:
+  bot_name: Breit-1
